@@ -1,6 +1,8 @@
 // The STEP stenographer against the contract (@stenographers/stenography): its host reads every attribute, every list
-// member and every typed value's inside, with references as strings, and leaves out what has no value (a derived
-// attribute, a binary, a complex instance). Its edits write one value of each kind the document holds.
+// member and every typed value's inside, with a reference as a Map of one entry, `#` to its number, and leaves out
+// what has no value (a derived attribute, a binary, a complex instance). Its edits write one value of each kind the
+// document holds, and a list of references written whole with one more. The suite's edits are writes: `add` and
+// `remove` are declared and checked for their shape, and tested in writer.test.js.
 import fs from 'node:fs';
 import path from 'node:path';
 import { run } from '@stenographers/stenography/run';
@@ -28,7 +30,7 @@ const read = (bytes) => {
 
 run({
   writer: stepWriter(),
-  features: [],
+  features: ['add', 'remove'],
   corpus: ['native.ifc', 'awkward.ifc'].map((f) => fs.readFileSync(path.join(dir, f))),
   read,
   edits(bytes) {
@@ -40,6 +42,7 @@ run({
       if (found) taken.push(found[0]);
       return found?.[0];
     };
+    const refs = (n) => n.kind === 'list' && n.members.length > 0 && n.members.every((m) => m.kind === 'reference');
     const plain = (n) => n.kind === 'list' && n.members.length > 1 && n.members.every((m) => m.kind === 'real');
     return [
       { path: first(plain), value: [1.5, -0, 1e-7, 3] },
@@ -51,6 +54,8 @@ run({
       { path: first((n) => n.kind === 'unset'), value: new Map([['IFCLABEL', 'a label']]) },
       { path: first((n) => n.kind === 'typed'), value: null },
       { path: first((n) => n.kind === 'string'), value: true },
+      { path: first((n) => n.kind === 'reference'), value: new Map([['#', 2]]) },
+      ((p) => ({ path: p, value: p && [...new Map(all).get(p).value, new Map([['#', 1]])] }))(first(refs)),
     ].filter((e) => e.path !== undefined);
   }
 }, 'step');

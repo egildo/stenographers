@@ -1,4 +1,4 @@
-// Provenance's STEP writer, by shape (nothing here imports Provenance). The file is ISO 10303-21, the clear-text encoding an IFC file is written in: a header, one `DATA;` section of instances (`#12=KEYWORD(attribute, …);`), spaces, line breaks and `/* comments */` allowed between any two tokens. This member knows the format and nothing of IFC. A path is a JSON Pointer rooted at an instance's number: `/#19` the instance, `/#19/0` its first attribute, `/#15/0/1` a list's second member, `/#19/2/IFCREAL` the value inside a typed value. A reference (`#13`) is a leaf, so one value has one path. The grain is the value: a write is a splice of one token and of no other byte. Spelling is IfcOpenShell's, so a file it wrote is written again by it with no byte changed. The bytes are read one character each, so every offset here is a byte offset.
+// Provenance's STEP writer, by shape (nothing here imports Provenance). The file is ISO 10303-21, the clear-text encoding an IFC file is written in: a header, one `DATA;` section of instances (`#12=KEYWORD(attribute, …);`), spaces, line breaks and `/* comments */` allowed between any two tokens. This member knows the format and nothing of IFC. A path is a JSON Pointer rooted at an instance's number: `/#19` the instance, `/#19/0` its first attribute, `/#15/0/1` a list's second member, `/#19/2/IFCREAL` the value inside a typed value. A reference (`#13`) is a leaf, so one value has one path; it reads and is written as a Map of one entry, `#` to its number. The grain is the value: a write is a splice of one token and of no other byte. An instance is added and removed whole, `#N=KEYWORD(…);` and its line ending, at the place IfcOpenShell writes that number; whether every reference names an instance that is there is the caller's, who sees every staged edit. Spelling is IfcOpenShell's, so a file it wrote is written again by it with no byte changed. The bytes are read one character each, so every offset here is a byte offset.
 
 const latin = new TextDecoder('latin1'); // one character per byte, whatever the byte
 const utf8 = new TextDecoder();
@@ -24,10 +24,15 @@ const unescaped = (s) => s.replace(/''|\\\\|\\S\\([\s\S])|\\X\\([0-9A-F]{2})|\\X
 });
 
 /**
- * The instances of a STEP file, in the file's order: the reading the writer itself uses. Each has its `number`, its `keyword`, its span (`from` at `#`, `to` after `;`) and its `attributes`; a complex instance (`#1=(A(…)B(…));`) has a span and neither keyword nor attributes. A value has a `kind` (`unset`, `derived`, `enumeration`, `real`, `integer`, `string`, `binary`, `reference`, `list` with `members`, `typed` with `keyword` and `inner`), its span, its `source` (its bytes as written) and its `value`, decoded when asked for: `$` null, `.T.` and `.F.` booleans, any other enumeration its name, a real a number, an integer a bigint, a string a string, a reference the string `#13`, a list an array, a typed value a Map of one entry; a derived value (`*`), a binary, and anything holding one have no value. Throws a SyntaxError on text that is not one `DATA;` section of instances.
+ * The instances of a STEP file, in the file's order: the reading the writer itself uses. Each has its `number`, its `keyword`, its span (`from` at `#`, `to` after `;`) and its `attributes`; a complex instance (`#1=(A(…)B(…));`) has a span and neither keyword nor attributes. A value has a `kind` (`unset`, `derived`, `enumeration`, `real`, `integer`, `string`, `binary`, `reference`, `list` with `members`, `typed` with `keyword` and `inner`), its span, its `source` (its bytes as written) and its `value`, decoded when asked for: `$` null, `.T.` and `.F.` booleans, any other enumeration its name, a real a number, an integer a bigint, a string a string, a reference a Map of one entry, `#` to its number (`#13` is `#` to 13), a list an array, a typed value a Map of one entry; a derived value (`*`), a binary, and anything holding one have no value. Throws a SyntaxError on text that is not one `DATA;` section of instances.
  * @param {Uint8Array} bytes
  */
 export function instances(bytes) {
+  return parse(bytes).all;
+}
+
+/** The instances, and `end`, the offset of the `ENDSEC` that closes `DATA;`. */
+function parse(bytes) {
   const text = latin.decode(bytes);
   const fail = (what, at) => { throw new SyntaxError(`${what}, at byte ${at}`); };
   const at = (re, i) => { re.lastIndex = i; return re.exec(text); };
@@ -38,7 +43,7 @@ export function instances(bytes) {
       case 'real': return Number(text.slice(n.from, n.to));
       case 'integer': return BigInt(text.slice(n.from, n.to));
       case 'string': return unescaped(utf8.decode(bytes.subarray(n.from + 1, n.to - 1)));
-      case 'reference': return text.slice(n.from, n.to);
+      case 'reference': return new Map([['#', Number(text.slice(n.from + 1, n.to))]]);
       case 'list': { const v = n.members.map(read); return v.includes(undefined) ? undefined : v; }
       case 'typed': { const v = read(n.inner); return v === undefined ? undefined : new Map([[n.keyword, v]]); }
     }
@@ -147,8 +152,9 @@ export function instances(bytes) {
     if (text[i] !== ';') fail('an instance left open', from);
     out.push({ number, keyword, from, to: ++i, attributes });
   }
+  const end = i;
   if (section(i) >= 0) fail('a second DATA; section', i);
-  return out;
+  return { all: out, end };
 }
 
 /** The 17 significant digits of a positive double and its decimal exponent, exact and rounded half to even, as C's `%.17g` rounds. */
@@ -208,15 +214,17 @@ const steps = (path) => {
 };
 const refuse = (code, reason) => ({ ok: false, code, reason });
 
-/** Whether a token already holds `v`, by meaning: `1.0` holds 1, an integer holds a whole number given as a number or a bigint, an enumeration holds its name, a reference its own text. */
+/** Whether a token already holds `v`, by meaning: `1.0` holds 1, an integer holds a whole number given as a number or a bigint, an enumeration holds its name, a reference its number. */
 const agree = (n, v) => {
+  if (isReference(v)) return n.kind === 'reference' && isNumber(v.get('#')) && BigInt(n.source.slice(1)) === BigInt(v.get('#'));
   if (Array.isArray(v)) return n.kind === 'list' && n.members.length === v.length && v.every((x, i) => agree(n.members[i], x));
   if (v instanceof Map) return n.kind === 'typed' && v.size === 1 && v.has(n.keyword) && agree(n.inner, v.get(n.keyword));
   const old = n.value;
   if (typeof v === 'number' || typeof v === 'bigint') return (n.kind === 'real' || n.kind === 'integer') && old == v && Object.is(Number(old), Number(v));
   return old === v;
 };
-const holdsReference = (n) => n.kind === 'reference' || (n.kind === 'list' && n.members.some(holdsReference)) || (n.kind === 'typed' && holdsReference(n.inner));
+const isReference = (v) => v instanceof Map && v.size === 1 && v.has('#');
+const isNumber = (x) => (typeof x === 'number' && Number.isInteger(x) && x > 0) || (typeof x === 'bigint' && x > 0n); // an instance's number
 
 /** A value's bytes, or the refusal. The old token decides where the value's own type cannot: a number over an integer is an integer, a string over an enumeration is an enumeration. */
 const spell = (v, old) => {
@@ -243,6 +251,7 @@ const spell = (v, old) => {
     return `(${out.join(',')})`;
   }
   const [[k, x]] = v.size === 1 ? v : [['']];
+  if (k === '#') return isNumber(x) ? `#${BigInt(x)}` : refuse('edit-unrepresentable', 'a reference is a Map of one entry, # to a whole number from 1');
   if (!NAME.test(k)) return refuse('edit-unrepresentable', 'a typed value is a Map of one entry whose key is a keyword');
   const s = spell(x, old?.kind === 'typed' && old.keyword === k ? old.inner : undefined);
   return typeof s === 'string' ? `${k}(${s})` : s;
@@ -255,17 +264,18 @@ export function stepWriter({ claims = (location) => /\.(ifc|stp|step|p21)$/i.tes
   return {
     claims,
     open(bytes) {
-      let all;
-      try { all = instances(bytes); } catch (e) { return refuse('open-unreadable', e.message); }
+      let all, end;
+      try { ({ all, end } = parse(bytes)); } catch (e) { return refuse('open-unreadable', e.message); }
       const byNumber = new Map(all.map((i) => [`#${i.number}`, i]));
-      // A path's target: the file, an instance, a value, or the refusal.
-      const find = (path) => {
-        const s = steps(path);
+      const text = latin.decode(bytes), eol = /\r\n|\n|\r/.exec(text)?.[0] ?? '\n'; // a new instance takes the file's first line ending
+      const splice = (start, end, out) => ({ ok: true, edit: { start, end, bytes: encoder.encode(out) } });
+      // A path's target (`s` its steps): the file, an instance, a value, or the refusal.
+      const find = (path, s = steps(path)) => {
         if (s === undefined) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
         if (s.length === 0) return { from: 0, to: bytes.length, whole: 'the file' };
         const instance = byNumber.get(s[0]);
         if (!instance) return refuse('edit-target-absent', `no instance ${JSON.stringify(s[0])}`);
-        if (s.length === 1) return { from: instance.from, to: instance.to, whole: 'an instance' };
+        if (s.length === 1) return { from: instance.from, to: instance.to, whole: 'an instance', instance };
         if (!instance.attributes) return refuse('instance-complex', `${s[0]} is a complex instance: located, not entered`);
         let n = { kind: 'list', members: instance.attributes };
         for (const step of s.slice(1)) {
@@ -286,9 +296,7 @@ export function stepWriter({ claims = (location) => /\.(ifc|stp|step|p21)$/i.tes
             const t = find(path);
             if (t.ok === false) return t;
             if (t.whole) return refuse('edit-unrepresentable', `${t.whole} is located, not written: write one of its values`);
-            const splice = (out) => ({ ok: true, edit: { start: t.from, end: t.to, bytes: encoder.encode(out) } });
-            if (agree(t, value)) return splice(t.source);
-            if (holdsReference(t)) return refuse('reference-fixed', 'a reference is the model\'s structure: it is changed by the tool that owns the model');
+            if (agree(t, value)) return splice(t.from, t.to, t.source);
             if (t.kind === 'derived') return refuse('edit-unrepresentable', 'a derived attribute (*) holds no value of its own');
             const out = spell(value, t);
             if (typeof out !== 'string') return out;
@@ -296,7 +304,53 @@ export function stepWriter({ claims = (location) => /\.(ifc|stp|step|p21)$/i.tes
             let back;
             try { back = instances(encoder.encode(`DATA;#1=X(${out});ENDSEC;`))[0].attributes; } catch { /* refused below */ }
             if (back?.length !== 1 || !agree(back[0], value)) return refuse('edit-read-back', `${out} would not read back as the value given`);
-            return splice(out);
+            return splice(t.from, t.to, out);
+          },
+          // An instance, `/#N`, written `#N=KEYWORD(…);` and the line ending before the first instance numbered higher, or before ENDSEC: where IfcOpenShell writes it. Whether the references it holds name instances that are there is the caller's.
+          add(path, value) {
+            if (!isEditData(value)) throw new TypeError('a value is EditData: a scalar, an array or a Map, never a plain object');
+            const s = steps(path);
+            if (s === undefined) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
+            if (s.length !== 1) {
+              const t = find(path, s);
+              if (t.ok !== false) return refuse('edit-target-exists', `${JSON.stringify(path)} is there already`);
+              if (t.code !== 'edit-target-absent') return t;
+              const up = find(path, s.slice(0, -1));
+              if (up.ok === false) return up;
+              if (!up.whole && up.kind !== 'list' && up.kind !== 'typed') return refuse('edit-parent-scalar', `${JSON.stringify(path)} is below a value that holds no other`);
+              return refuse('edit-unrepresentable', 'only an instance is added: a list is written whole, and an instance\'s attributes are its own');
+            }
+            const number = /^#([1-9]\d*)$/.exec(s[0])?.[1];
+            if (!number) return refuse('path-malformed', `${JSON.stringify(s[0])} is not an instance's name: # and a whole number from 1`);
+            if (byNumber.has(s[0])) return refuse('edit-target-exists', `${s[0]} is there already`);
+            const [[keyword, attributes]] = value instanceof Map && value.size === 1 ? value : [['']];
+            if (!NAME.test(keyword) || !Array.isArray(attributes)) return refuse('edit-unrepresentable', 'an instance is a Map of one entry, its keyword to the list of its attributes');
+            const list = spell(attributes);
+            if (typeof list !== 'string') return list;
+            const out = `${s[0]}=${keyword}${list};`;
+            let back;
+            try { back = instances(encoder.encode(`DATA;${out}ENDSEC;`))[0]; } catch { /* refused below */ }
+            if (back?.number !== Number(number) || back.keyword !== keyword || !agree({ kind: 'list', members: back.attributes }, attributes)) return refuse('edit-read-back', `${out} would not read back as the instance given`);
+            const at = all.find((i) => i.number > back.number)?.from ?? end; // by reading order, in a file whose instances are not in number order
+            return splice(at, at, out + eol);
+          },
+          // An instance, `/#N`, from # to ; with its line ending when it has a line of its own. Whether another instance still names it is the caller's.
+          remove(path) {
+            const t = find(path);
+            if (t.ok === false) return t;
+            if (t.whole !== 'an instance') return refuse('edit-unrepresentable', 'only an instance is removed: a list is written whole, an attribute is written $');
+            let to = t.to;
+            const BREAK = /\r\n|\n|\r/y;
+            BREAK.lastIndex = to;
+            if (/[\r\n]/.test(text[t.from - 1] ?? '') && BREAK.test(text)) to = BREAK.lastIndex;
+            // ponytail: the whole file is read again; read a window around the cut if removing from a large model gets slow.
+            const cut = new Uint8Array(bytes.length - (to - t.from));
+            cut.set(bytes.subarray(0, t.from));
+            cut.set(bytes.subarray(to), t.from);
+            let back;
+            try { back = parse(cut).all; } catch { /* refused below */ }
+            if (back?.length !== all.length - 1 || back.some((i) => i.number === t.instance.number)) return refuse('edit-read-back', `the file without ${path} would not read as it`);
+            return splice(t.from, to, '');
           }
         }
       };
