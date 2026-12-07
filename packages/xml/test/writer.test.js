@@ -1,0 +1,160 @@
+// The XML writer over a file in the IDS generator's style and one written by hand: what `root` reads, and what each
+// edit changes, in exact bytes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { xmlWriter, root } from '../src/writer.js';
+
+const dir = path.resolve(import.meta.dirname, '../fixtures');
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+const bytesOf = (file) => fs.readFileSync(`${dir}/${file}`);
+const textOf = (file) => decoder.decode(bytesOf(file));
+const IDS = 'http://standards.buildingsmart.org/IDS', XS = 'http://www.w3.org/2001/XMLSchema';
+
+/** The text after the edits, all worked out on the same base, or the first refusal. An edit is [path, value]. */
+function edited(bytes, ...edits) {
+  const doc = xmlWriter().open(bytes).document, splices = [];
+  for (const [p, v] of edits) {
+    const r = doc.write(p, v);
+    if (!r.ok) return r;
+    splices.push(r.edit);
+  }
+  const parts = [];
+  let at = 0;
+  for (const s of splices.sort((a, b) => a.start - b.start)) { parts.push(bytes.subarray(at, s.start), s.bytes); at = s.end; }
+  parts.push(bytes.subarray(at));
+  return decoder.decode(Buffer.concat(parts));
+}
+const after = (file, ...edits) => edited(bytesOf(file), ...edits);
+const ofText = (text, ...edits) => edited(encoder.encode(text), ...edits);
+/** Every element under one, itself first. */
+const all = (e) => [e, ...e.children.flatMap(all)];
+const at = (file, p) => all(root(bytesOf(file))).find((e) => e.path === p);
+
+test('every span, sliced from the bytes, is its raw spelling: the BOM is counted', () => {
+  for (const file of ['native.ids', 'awkward.ids']) {
+    const bytes = bytesOf(file), raw = (from, to) => decoder.decode(bytes.subarray(from, to));
+    for (const e of all(root(bytes))) {
+      assert.ok(raw(e.from, e.to).startsWith(`<${e.name}`) && raw(e.to - 1, e.to) === '>', `${file} ${e.path}`);
+      if (e.content) assert.ok(raw(e.from, e.content.from).endsWith('>') && raw(e.content.to, e.to) === `</${e.name}>`, `${file} ${e.path}`);
+      for (const a of e.attributes.values()) assert.ok(/=["']$/.test(raw(e.from, a.from)) && raw(a.from - 1, a.from) === raw(a.to, a.to + 1), `${file} ${a.path}`);
+    }
+  }
+  const title = at('awkward.ids', '/0/0'), ids = root(bytesOf('awkward.ids'));
+  assert.equal(decoder.decode(bytesOf('awkward.ids').subarray(title.content.from, title.content.to)), 'Sicurezza strutturale ');
+  assert.equal(ids.from, bytesOf('awkward.ids').indexOf('<ids:ids'));
+});
+
+test('namespaces: a prefix and a default namespace are the same name; xmlns="" undeclares; the scope answers QNames', () => {
+  const a = root(bytesOf('awkward.ids')), n = root(bytesOf('native.ids'));
+  assert.deepEqual([a.name, a.ns, a.local], ['ids:ids', IDS, 'ids']);
+  assert.deepEqual([n.name, n.ns, n.local], ['ids', IDS, 'ids']);
+  const label = at('awkward.ids', '/1/0/1/0/2/0/2/0/0');
+  assert.deepEqual([label.name, label.ns, label.local], ['xs:Label', XS, 'Label']);
+  assert.equal(label.children[0].ns, null);
+  assert.equal(label.attributes.get('xml:lang').value, 'it');
+  const restriction = at('native.ids', '/1/0/1/0/2/0');
+  assert.equal(restriction.scope.get(restriction.attributes.get('base').value.split(':')[0]), XS);
+  assert.equal(n.attributes.has('xmlns:xs'), false);
+  assert.equal(n.attributes.get('xsi:schemaLocation').path, '/@xsi:schemaLocation');
+});
+
+test('the comment that holds an element makes none; mixed content is read without its text', () => {
+  const restriction = at('awkward.ids', '/1/0/1/0/2/0');
+  assert.deepEqual(restriction.children.map((e) => e.attributes.get('value')?.value ?? e.name), ['C25/30', 'C30/37', 'xs:annotation']);
+  assert.equal(at('awkward.ids', '/1/0/1/0/2/0/2/0').text, undefined);
+  const r = root(encoder.encode('<r><d>see <b>x</b> too &amp; more</d></r>'));
+  assert.equal(r.children[0].text, undefined);
+  assert.equal(r.children[0].children[0].text, 'x');
+});
+
+test('values: references, CDATA, line endings, attribute normalization, empty elements', () => {
+  assert.equal(at('awkward.ids', '/0/1').text, 'Studio Tagliareni & soci');
+  assert.equal(at('awkward.ids', '/0/2').text, 'café@example.org');
+  assert.equal(at('awkward.ids', '/0/3').text, 'Every beam above the ground floor\nnames its concrete class <C25/30> or better 😀.');
+  assert.equal(at('awkward.ids', '/0/4').text, 'a <b>bold</b> & raw purpose');
+  assert.equal(at('awkward.ids', '/0/5').text, 'design');
+  const spec = at('awkward.ids', '/1/0').attributes;
+  assert.equal(spec.get('instructions').value, 'one tab and a new line');
+  assert.equal(spec.get('description').value, 'a > b, and "quoted"');
+  assert.equal(at('awkward.ids', '/1/0').text, undefined);
+  assert.deepEqual([at('awkward.ids', '/1/0/1/1/0/0').text, at('awkward.ids', '/1/0/1/1/0/0').content], ['', null]);
+  assert.equal(at('awkward.ids', '/1/0/1/1/1/0').text, '');
+  assert.equal(root(encoder.encode("<?xml version='1.0' encoding='UTF-8'?><?xml-stylesheet href='x'?><a/>")).name, 'a');
+});
+
+test('an attribute keeps its quote and escapes that quote only', () => {
+  assert.equal(after('native.ids', ['/1/0/@name', 'Doors carry "a" fire rating & it\'s <checked>']),
+    textOf('native.ids').replace('name="Doors carry a fire rating"', 'name="Doors carry &quot;a&quot; fire rating &amp; it\'s &lt;checked>"'));
+  // After the BOM and the CRLFs, in a single-quoted attribute: the quote is read from the bytes, not from the text.
+  assert.equal(after('awkward.ids', ['/1/0/@name', "it's \"più\""]),
+    textOf('awkward.ids').replace("name='Beams: concrete class'", "name='it&apos;s \"più\"'"));
+});
+
+test('tab, LF and CR in an attribute are written as references, so they read back', () => {
+  assert.equal(after('awkward.ids', ['/1/0/@instructions', 'a\tb\nc\r\nd']),
+    textOf('awkward.ids').replace('instructions="one\ttab and\r\na new line"', 'instructions="a&#9;b&#10;c&#13;&#10;d"'));
+});
+
+test('text escapes &, < and ]]>, writes CR as &#13; and LF as the file\'s line ending', () => {
+  assert.equal(after('awkward.ids', ['/0/0', 'x\r\ny\nz & <w> ]]>']),
+    textOf('awkward.ids').replace('Sicurezza strutturale </ids:title>', 'x&#13;\r\ny\r\nz &amp; &lt;w> ]]&gt;</ids:title>'));
+  assert.equal(after('native.ids', ['/0/0', 'a\nb']), textOf('native.ids').replace('Porte e finestre del piano terra', 'a\nb'));
+});
+
+test('two edits in one pass, after the BOM, land at their bytes and touch nothing else', () => {
+  assert.equal(after('awkward.ids', ['/0/2', 'naïve@example.org'], ['/1/0/1/0/2/0/0/@value', 'C35/45']),
+    textOf('awkward.ids').replace('caf&#233;@example.org', 'naïve@example.org').replace('value="C25/30"', 'value="C35/45"'));
+});
+
+test('the value already there answers its old bytes, references and CDATA and comments kept', () => {
+  for (const [p, v] of [['/0/2', 'café@example.org'], ['/0/4', 'a <b>bold</b> & raw purpose'], ['/0/5', 'design'], ['/1/0/@instructions', 'one tab and a new line']]) {
+    assert.equal(after('awkward.ids', [p, v]), textOf('awkward.ids'));
+  }
+});
+
+test('the root as a leaf', () => {
+  assert.equal(ofText('<a n="x">t</a>', ['', 'u<v']), '<a n="x">u&lt;v</a>');
+  assert.equal(ofText('<a n="x">t</a>', ['/@n', 'y & "z"']), '<a n="x">t</a>'.replace('"x"', '"y &amp; &quot;z&quot;"'));
+});
+
+test('refusals', () => {
+  const unreadable = [
+    new Uint8Array([0xff, 0xfe, 0xfd]), new Uint8Array([0xff, 0xfe, 0x3c, 0x00, 0x61, 0x00, 0x2f, 0x00, 0x3e, 0x00]), new Uint8Array(),
+    '<?xml version="1.0" encoding="ISO-8859-1"?><a/>', '<?xml version="1.1"?><a/>', '<a/><?xml version="1.0"?>',
+    '<!DOCTYPE a [<!ENTITY e "x">]><a/>', '<a>&nbsp;</a>', '<a>&LT;</a>', '<a>&#X41;</a>', '<a>a & b</a>', '<a b="<"/>',
+    '<a>&#x110000;</a>', '<a>&#xD800;</a>', '<a>&#0;</a>', '<a>&#xFFFE;</a>',
+    '<a></b>', '<a>', '<a/><b/>', 'x<a/>', '<a/>x', '', '<a b="1" b="2"/>', '<p:a/>', '<a p:b="1"/>',
+    '<a><!-- open</a>', '<a><![CDATA[open</a>', '<a><?pi open</a>', '<a b="1"/>',
+  ];
+  for (const bytes of unreadable) {
+    const r = xmlWriter().open(typeof bytes === 'string' ? encoder.encode(bytes) : bytes);
+    assert.equal(r.code, 'open-unreadable', JSON.stringify(typeof bytes === 'string' ? bytes : [...bytes]));
+  }
+  const doc = xmlWriter().open(bytesOf('awkward.ids')).document;
+  const table = [
+    ['x', 'v', 'path-malformed'], ['/~2', 'v', 'path-malformed'],
+    ['/9', 'v', 'edit-target-absent'], ['/@missing', 'v', 'edit-target-absent'], ['/@xmlns:xs', 'v', 'edit-target-absent'],
+    ['/1/0/@name/0', 'v', 'edit-target-absent'], ['/stenography-absent/stenography-absent', 'v', 'edit-target-absent'],
+    ['/0/0', 1, 'edit-unrepresentable'], ['/0/0', null, 'edit-unrepresentable'], ['/0', 'v', 'edit-unrepresentable'],
+    ['', 'v', 'edit-unrepresentable'], ['/1/0/1/1/0/0', 'v', 'edit-unrepresentable'], ['/0/5', 'tender', 'edit-unrepresentable'],
+    ['/0/4', 'v', 'edit-unrepresentable'], ['/0/0', 'a\u0000b', 'edit-unrepresentable'], ['/1/0/@name', 'a\ud800b', 'edit-unrepresentable'],
+  ];
+  for (const [p, v, code] of table) assert.equal(doc.write(p, v).code, code, `${p} ${String(v)}`);
+  assert.equal(doc.locate('/9').code, 'edit-target-absent');
+  assert.throws(() => doc.write('/0/0', {}), TypeError);
+  assert.throws(() => doc.write(42, 'v'), TypeError);
+});
+
+test('locate answers an element whole and an attribute inside its quotes', () => {
+  const bytes = encoder.encode('<a n="x">t</a>'), doc = xmlWriter().open(bytes).document;
+  assert.deepEqual(doc.locate(''), { ok: true, start: 0, end: 14 });
+  assert.deepEqual(doc.locate('/@n'), { ok: true, start: 6, end: 7 });
+});
+
+test('claims', () => {
+  const w = xmlWriter();
+  assert.deepEqual(['a.ids', 'b.XML', 'c.ifc'].map(w.claims), [true, true, false]);
+});

@@ -12,6 +12,8 @@ Writers that write an edited value back over its old bytes, in the author's styl
   its old bytes.
 - [`@stenographers/step`](packages/step): the STEP stenographer, for the text an IFC file is written in: one value
   over its old bytes, or one instance added or removed whole, spelled and placed as IfcOpenShell writes them.
+- [`@stenographers/xml`](packages/xml): the XML stenographer, Provenance's XML writer by shape: an attribute's value
+  or a leaf's text over its old bytes, for the IDS files buildingSMART specifies.
 
 ## Planned
 

@@ -1,0 +1,43 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!DOCTYPE ids:ids>
+<!-- Written by hand: what other authors write and XML allows. -->
+<ids:ids xmlns:ids="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema"	xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'
+	xsi:schemaLocation='http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd'>
+	<ids:info>
+		<ids:title>Sicurezza strutturale </ids:title>
+		<ids:copyright>Studio Tagliareni &amp; soci</ids:copyright>
+		<ids:author>caf&#233;@example.org</ids:author>
+		<ids:description>Every beam above the ground floor
+names its concrete class &lt;C25/30&gt; or better &#x1F600;.</ids:description>
+		<ids:purpose><![CDATA[a <b>bold</b> & raw purpose]]></ids:purpose>
+		<ids:milestone>design<!-- not yet: tender --></ids:milestone>
+	</ids:info>
+	<ids:specifications>
+		<ids:specification name='Beams: concrete class' ifcVersion="IFC4" description='a > b, and "quoted"' instructions="one	tab and
+a new line">
+			<ids:applicability minOccurs='1' maxOccurs='unbounded'>
+				<ids:entity>
+					<ids:name><ids:simpleValue>IFCBEAM</ids:simpleValue></ids:name>
+				</ids:entity>
+			</ids:applicability>
+			<ids:requirements>
+				<ids:property dataType='IFCLABEL'>
+					<ids:propertySet><ids:simpleValue>Pset_ConcreteElementGeneral</ids:simpleValue></ids:propertySet>
+					<ids:baseName><ids:simpleValue>StrengthClass</ids:simpleValue></ids:baseName>
+					<ids:value>
+						<xs:restriction base='xs:string'>
+							<!-- <xs:enumeration value="C20/25" /> was refused by the engineer -->
+							<xs:enumeration value="C25/30"/>
+							<xs:enumeration value='C30/37'/>
+							<xs:annotation>
+								<xs:documentation>see <xs:Label xmlns="" xml:lang="it"><b>Thirty</b> minuti</xs:Label> too</xs:documentation>
+							</xs:annotation>
+						</xs:restriction>
+					</ids:value>
+				</ids:property>
+				<ids:attribute cardinality="prohibited"><ids:name><ids:simpleValue/></ids:name><ids:value><ids:simpleValue></ids:simpleValue></ids:value></ids:attribute>
+			</ids:requirements>
+		</ids:specification>
+	</ids:specifications>
+</ids:ids>
+<?checked by-hand?>

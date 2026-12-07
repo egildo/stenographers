@@ -1,0 +1,29 @@
+{
+  "name": "@stenographers/xml",
+  "version": "0.1.0",
+  "description": "Write one edited value of an XML file (an attribute's value, an element's text) back over its old bytes, and touch nothing else: escaped in the author's quote and line ending, so an IDS file is edited and stays itself. A writer for Provenance, by shape.",
+  "type": "module",
+  "exports": {
+    "./writer": "./src/writer.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "@stenographers/stenography": "0.3.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://codeberg.org/egildo/stenographers.git",
+    "directory": "packages/xml"
+  },
+  "author": "Egildo Tagliareni",
+  "license": "MIT",
+  "homepage": "https://codeberg.org/egildo/stenographers",
+  "bugs": "https://codeberg.org/egildo/stenographers/issues"
+}
