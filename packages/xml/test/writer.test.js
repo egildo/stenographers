@@ -128,6 +128,21 @@ test('refusals', () => {
     '<a>&#x110000;</a>', '<a>&#xD800;</a>', '<a>&#0;</a>', '<a>&#xFFFE;</a>',
     '<a></b>', '<a>', '<a/><b/>', 'x<a/>', '<a/>x', '', '<a b="1" b="2"/>', '<p:a/>', '<a p:b="1"/>',
     '<a><!-- open</a>', '<a><![CDATA[open</a>', '<a><?pi open</a>', '<a b="1"/>',
+    // A raw character XML 1.0 forbids, in text and in an attribute.
+    '<a>x\u0001y</a>', '<a x="\u0001"/>', '<a>\u0000</a>', '<a>￾</a>',
+    // Namespace declarations Namespaces in XML 1.0 forbids, and names that are no QName.
+    '<p:a xmlns:p="u"><p:b xmlns:p=""/></p:a>', '<a xmlns:="urn:x"/>', '<:a xmlns="urn:d"/>', '<a: xmlns:a="u"/>',
+    '<a xmlns:xml="urn:wrong"/>', '<a xmlns:xmlns="urn:x"/>', '<a xmlns:p="http://www.w3.org/XML/1998/namespace"/>',
+    '<a xmlns="http://www.w3.org/2000/xmlns/"/>', '<1a/>', '<a;b/>', '<b:c:d xmlns:b="u"/>', '<a 1b="x"/>',
+    '<a xmlns:p="u" xmlns:q="u" p:x="1" q:x="2"/>',
+    // A DOCTYPE inside or after the root, twice, or with no name.
+    '<a><!DOCTYPE b></a>', '<a/><!DOCTYPE b>', '<!DOCTYPE a><!DOCTYPE a><a/>', '<!DOCTYPE><a/>',
+    // ]]> in text, -- in a comment, a PI with no target or the reserved one.
+    '<a>x]]>y</a>', '<a><!-- a -- b --></a>', '<a><!-- a ---></a>', '<a><? x?></a>', '<a><?XML x?></a>',
+    // A declaration out of order, with an unknown pseudo-attribute or a bad standalone.
+    '<?xml encoding="UTF-8" version="1.0"?><a/>', '<?xml version="1.0" standalone="maybe"?><a/>', '<?xml version="1.0" foo="bar"?><a/>',
+    // After a child element, the text is still read: an unknown entity or a bare & is refused there too.
+    '<a><b/>&bogus;</a>', '<a><b/>AT&T</a>', '<a><b/>x]]>y</a>',
   ];
   for (const bytes of unreadable) {
     const r = xmlWriter().open(typeof bytes === 'string' ? encoder.encode(bytes) : bytes);
@@ -146,6 +161,32 @@ test('refusals', () => {
   assert.equal(doc.locate('/9').code, 'edit-target-absent');
   assert.throws(() => doc.write('/0/0', {}), TypeError);
   assert.throws(() => doc.write(42, 'v'), TypeError);
+});
+
+test('what XML allows still reads: a full declaration, a DOCTYPE before the root, xml: bound to its own URI', () => {
+  for (const text of [
+    '<?xml version="1.0" encoding="utf-8" standalone="no" ?><a/>', '<!-- c --><!DOCTYPE a SYSTEM "a.dtd"><?pi x?><a/><!-- c -->',
+    '<a xmlns:xml="http://www.w3.org/XML/1998/namespace" xml:lang="it"/>', '<é·-.x _1="v" a-b.c="w"><!----><?x-y?></é·-.x>',
+    '<a xmlns:p="u" xmlns:q="v" p:x="1" q:x="2" x="3"/>',
+  ]) assert.equal(xmlWriter().open(encoder.encode(text)).ok, true, text);
+});
+
+test('a refusal names its cause: the entity, the DTD', () => {
+  assert.throws(() => root(encoder.encode('<a>&nbsp;</a>')), /&nbsp;/);
+  assert.throws(() => root(encoder.encode('<a>AT&T</a>')), /a bare &/);
+  assert.match(xmlWriter().open(encoder.encode('<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>')).reason, /internal subset/);
+});
+
+test('a deep file opens and is written: nothing recurses', () => {
+  const deep = encoder.encode(`${'<a>'.repeat(20000)}x${'</a>'.repeat(20000)}`);
+  const doc = xmlWriter().open(deep).document;
+  assert.equal(decoder.decode(doc.write('/0'.repeat(19999), 'y').edit.bytes), 'y');
+});
+
+test('the bytes of a write are its own, even when the value is unchanged and the file is a Buffer', () => {
+  const buf = Buffer.from('<a>x</a>'), r = xmlWriter().open(buf).document.write('', 'x');
+  r.edit.bytes[0] = 0x5a;
+  assert.equal(buf.toString(), '<a>x</a>');
 });
 
 test('locate answers an element whole and an attribute inside its quotes', () => {

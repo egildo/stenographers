@@ -32,8 +32,9 @@ for (const s of specifications.children) console.log(s.attributes.get('name')?.v
 ```
 
 **The file.** XML 1.0 in UTF-8, with or without a BOM, with namespaces. The declaration, when there is one, says
-version 1.0 and UTF-8 or no encoding. A DOCTYPE with no internal subset, comments and processing instructions are
-read past and kept. CDATA is read as text. The five predefined entities and character references are read. Offsets
+version 1.0 and UTF-8 or no encoding, then standalone or not, in that order. A DOCTYPE with no internal subset, once
+and before the root, comments and processing instructions are read past and kept. CDATA is read as text. Names are
+checked against XML's name characters, as QNames: one colon at most. The five predefined entities and character references are read. Offsets
 are byte offsets into the bytes as opened, a BOM counted.
 
 **Paths.** A JSON Pointer over the element tree. A step is a child element's position among its parent's child
@@ -51,7 +52,8 @@ namespace are the same `{ ns, local }`. A position is a good name while a sessio
 that inserts elements; a key of the file's own, or `shifted`, is the next version.
 
 **Values.** Strings only. At an attribute, its value. At a leaf, an element with no child elements and a start and an
-end tag, its text. An element with child elements has no text: mixed content is read without its text.
+end tag, its text. An element with child elements has no text: mixed content is read without its text, though its
+references are checked.
 
 | In the file | Read as |
 | --- | --- |
@@ -67,10 +69,14 @@ and `<`; a tab, LF and CR are written `&#9;` `&#10;` `&#13;`, so they read back.
 writes CR as `&#13;`, and writes LF as the file's line ending, its first break. A value already there answers its
 old bytes: an author's `&#233;`, a CDATA section, a comment in a leaf stay.
 
-**Refusals.** The shared codes, none of its own. At `open`, `open-unreadable`: bytes that are not UTF-8, another
-encoding or version declared, a DOCTYPE with an internal subset, an entity other than the five, a bare `&`, a `<` in
-an attribute, a forbidden character, a tag not closed or closing the wrong element, no root or a second one, text
-outside the root, an attribute twice, an undeclared prefix, a comment, PI or CDATA left open. A position past the
+**Refusals.** The shared codes, none of its own. At `open`, `open-unreadable`, with a reason that names the cause:
+bytes that are not UTF-8, a declaration not well-formed or declaring another encoding or version, a DOCTYPE with an
+internal subset, after the root, twice or with no name, an entity other than the five, a bare `&`, a `<` in an
+attribute, a character XML 1.0 forbids, raw or as a reference, `]]>` in text, `--` in a comment, a PI with no target
+or the target `XML`, a name that is no QName, a tag not closed or closing the wrong element, no root or a second one,
+text outside the root, an attribute twice, as written or under two prefixes, an undeclared prefix, a declaration
+Namespaces in XML 1.0 forbids (`xmlns:p=""`, `xml` bound elsewhere, `xmlns:xmlns`), a comment, PI or CDATA left
+open. A position past the
 end, an attribute not there, a step below an attribute and a namespace declaration are `edit-target-absent`. A value
 that is not a string, an element with child elements, text into `<a/>`, a changed value in a leaf that holds a
 comment, CDATA or a PI, and a character XML 1.0 does not allow are `edit-unrepresentable`. Every write is read again
@@ -84,7 +90,8 @@ as the value given.
 - **Write text in mixed content.** It has no path.
 - **Write text into `<a/>`.** That would rewrite its tag.
 - **Keep CDATA as CDATA** when its value changes; such a leaf is refused.
-- **Check names** against XML's name characters, or one expanded attribute name under two prefixes.
+- **Write fast in a large file.** Every write reads the whole file again: about 0.4 s a write in a 5 MB file. An IDS
+  file is far smaller.
 
 ## Proved by
 
