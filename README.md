@@ -14,6 +14,8 @@ Writers that write an edited value back over its old bytes, in the author's styl
   over its old bytes, or one instance added or removed whole, spelled and placed as IfcOpenShell writes them.
 - [`@stenographers/xml`](packages/xml): the XML stenographer, Provenance's XML writer by shape: an attribute's value
   or a leaf's text over its old bytes, for the IDS files buildingSMART specifies.
+- [`@stenographers/express`](packages/express): the EXPRESS stenographer, for the language an IFC schema is written
+  in: the schema as data, an entity's attributes in STEP physical-file order, and a name over its old bytes.
 
 ## Planned
 

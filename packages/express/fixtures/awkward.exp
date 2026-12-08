@@ -1,0 +1,118 @@
+(* What other authors write and EXPRESS allows: lower case, CRLF, (* nested *) remarks,
+   tail remarks, strings that hold what looks like a remark, several supertypes, a name list,
+   every aggregate, redeclarations, and every block the reader steps over. *)
+schema Garden_2 '{ garden schema version 2 }';  -- a version id, then a tail remark (* not a remark open
+
+constant
+  MaxBeds : integer := 12;
+  Motto : string := 'it''s (* not *) a remark -- nor this';
+end_constant;
+
+type Metre = real(6);
+end_type;
+
+type PositiveMetre = Metre;
+where
+  SELF > 0.0; -- a rule with no label
+end_type;
+
+type Code = string(8) fixed;
+end_type;
+
+type Blob = binary(32);
+end_type;
+
+type Point3 = array [1:3] of Metre;
+end_type;
+
+type SoilEnum = enumeration of (CLAY, SAND, LOAM);
+end_type;
+
+type MeasureSelect = select (Metre, PositiveMetre);
+end_type;
+
+type AnySelect = select (MeasureSelect, Code, Plant);
+end_type;
+
+entity Thing
+  abstract supertype of (oneof (Plant, Bed) andor Tagged);
+  Name : string;
+  Count, Weight : OPTIONAL number;
+unique
+  ur1 : Name;
+  Name, Count;  -- no label
+end_entity;
+
+entity Tagged
+  abstract;
+  Tags : list [0:?] of unique Code;
+end_entity;
+
+ENTITY Plant
+  SUBTYPE OF (Thing, Tagged);
+    Planted : OPTIONAL BOOLEAN;
+    Healthy : LOGICAL;
+    Shape : LIST [2:2] OF ARRAY [0:MaxBeds - 1] OF OPTIONAL UNIQUE SET [1:?] OF BAG OF PositiveMetre;
+    Grid : array [1:2] of list of integer;
+    Seed : Blob;
+    InBed : Bed;
+  DERIVE
+    Area : Metre := Shape[1][0] * 2.0;  (* a ; inside a remark *)
+  INVERSE
+    Neighbours : BAG [0:?] OF Climber FOR Next;
+  WHERE
+    WR1 : SIZEOF(QUERY(t <* Tags | t = 'it''s; (not) here')) = 0;
+    "Ab" <> "Cd";
+END_ENTITY;
+
+entity Climber
+  subtype of (Plant);
+    self\Plant.InBed : RaisedBed;
+    Next : OPTIONAL Plant;
+  derive
+    SELF\Thing.Weight : number := 0;
+end_entity;
+
+entity Bed
+  subtype of (Thing);
+    Soil : SoilEnum;
+    Corner : Point3;
+  inverse
+    Holds : set [1:MaxBeds] of Plant for Plant.InBed;
+    Owner : Gardener for Beds;
+end_entity;
+
+entity RaisedBed
+  subtype of (Bed);
+    Height : PositiveMetre;
+end_entity;
+
+entity Gardener;
+    Beds : set of Bed;
+    Favourite : AnySelect;
+end_entity;
+
+subtype_constraint OneBedKind for Bed;
+  abstract supertype;
+  oneof (RaisedBed);
+end_subtype_constraint;
+
+function Twice (x : Metre) : Metre;
+  function Inner (y : Metre) : Metre;
+    return (y + y);
+  end_function;
+  procedure Nothing; end_procedure;
+  return (Inner(x));
+end_function;
+
+procedure Plant_It (var p : Plant);
+  -- end_procedure in a tail remark is not the end
+  p.Planted := TRUE;
+end_procedure;
+
+rule OneGardener for (Gardener);
+where
+  Wr1 : SIZEOF(Gardener) <= 1;
+end_rule;
+
+end_schema;  (* the end *)

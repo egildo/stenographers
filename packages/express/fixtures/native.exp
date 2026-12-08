@@ -1,0 +1,78 @@
+(*
+A small schema written by hand for these tests, laid out as buildingSMART lays out its own:
+the types first, then the entities, then the functions, a tab before each attribute.
+*)
+
+SCHEMA LIBRARY1;
+
+TYPE LibCount = INTEGER;
+END_TYPE;
+
+TYPE LibPositiveCount = LibCount;
+ WHERE
+	WR1 : SELF > 0;
+END_TYPE;
+
+TYPE LibLabel = STRING(255);
+END_TYPE;
+
+TYPE LibShelfTypeEnum = ENUMERATION OF
+	(WALL
+	,FREESTANDING
+	,USERDEFINED
+	,NOTDEFINED);
+END_TYPE;
+
+TYPE LibHolderSelect = SELECT
+	(LibPerson
+	,LibShelf);
+END_TYPE;
+
+ENTITY LibRoot
+ ABSTRACT SUPERTYPE OF (ONEOF
+	(LibShelf
+	,LibBook
+	,LibPerson));
+	Id : LibLabel;
+	Name : OPTIONAL LibLabel;
+ UNIQUE
+	UR1 : Id;
+END_ENTITY;
+
+ENTITY LibShelf
+ SUBTYPE OF (LibRoot);
+	PredefinedType : OPTIONAL LibShelfTypeEnum;
+	Slots : LibPositiveCount;
+ INVERSE
+	Holds : SET [0:?] OF LibBook FOR StandsOn;
+ WHERE
+	CorrectTypeAssigned : NOT(EXISTS(PredefinedType)) OR
+	 (PredefinedType <> LibShelfTypeEnum.USERDEFINED) OR
+	 ((PredefinedType = LibShelfTypeEnum.USERDEFINED) AND EXISTS(SELF\LibRoot.Name));
+END_ENTITY;
+
+ENTITY LibBook
+ SUBTYPE OF (LibRoot);
+	StandsOn : OPTIONAL LibShelf;
+	Pages : LIST [1:?] OF LibCount;
+ DERIVE
+	PageCount : INTEGER := SIZEOF(Pages);
+END_ENTITY;
+
+ENTITY LibPerson
+ SUBTYPE OF (LibRoot);
+	Borrowed : SET [0:5] OF LibBook;
+END_ENTITY;
+
+FUNCTION LibTotalPages
+	(Books : SET OF LibBook) : INTEGER;
+LOCAL
+	Total : INTEGER := 0;
+END_LOCAL;
+	REPEAT i := 1 TO HIINDEX(Books);
+		Total := Total + Books[i].PageCount;
+	END_REPEAT;
+	RETURN (Total);
+END_FUNCTION;
+
+END_SCHEMA;
