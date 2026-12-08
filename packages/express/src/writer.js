@@ -12,8 +12,11 @@ const RESERVED = new Set(`ABS ABSTRACT ACOS AGGREGATE ALIAS AND ANDOR ARRAY AS A
 const SECTIONS = new Set(['DERIVE', 'INVERSE', 'UNIQUE', 'WHERE', 'END_ENTITY']);
 const BLOCKS = { FUNCTION: 1, PROCEDURE: 1, RULE: 1, END_FUNCTION: -1, END_PROCEDURE: -1, END_RULE: -1 };
 const key = (name) => name.toUpperCase();
+// What starts an attribute or a section, never a rule's body: a rule that begins with one is a declaration out of place.
+const NOT_A_RULE = new Set(['DERIVE', 'INVERSE', 'UNIQUE', 'WHERE', 'OPTIONAL', 'LIST', 'SET', 'BAG', 'ARRAY', 'INTEGER', 'REAL', 'NUMBER', 'LOGICAL', 'BOOLEAN', 'STRING', 'BINARY']);
+const EOL = /[\r\n]/g;
 
-/** The tokens of an EXPRESS text: words, numbers, strings and single characters (`:=` is one), each `{ text, u, word, from, to }`; remarks, `(* … *)` nested and `--` to the line's end, are passed over. */
+/** The tokens of an EXPRESS text: words, numbers, strings and single characters (`:=`, and the instance comparisons `:=:` and `:<>:`, are one), each `{ text, u, word, from, to }`; remarks, `(* … *)` nested and `--` to the line's end, are passed over. */
 function tokenize(text, fail) {
   const out = [];
   for (let i = 0; i < text.length;) {
@@ -29,7 +32,7 @@ function tokenize(text, fail) {
       i = j;
       continue;
     }
-    if (c === '-' && text[i + 1] === '-') { const e = text.indexOf('\n', i); i = e < 0 ? text.length : e; continue; }
+    if (c === '-' && text[i + 1] === '-') { EOL.lastIndex = i; i = EOL.test(text) ? EOL.lastIndex : text.length; continue; } // a line ends at CR or LF
     let to, word = false;
     if (c === "'") {
       for (to = i + 1; ;) {
@@ -44,7 +47,7 @@ function tokenize(text, fail) {
       if (!to) fail('a string left open', i);
     } else if ((WORD.lastIndex = i, WORD.test(text))) { to = WORD.lastIndex; word = true; }
     else if ((NUMBER.lastIndex = i, NUMBER.test(text))) to = NUMBER.lastIndex;
-    else to = c === ':' && text[i + 1] === '=' ? i + 2 : i + 1;
+    else to = i + (text.startsWith(':<>:', i) ? 4 : text.startsWith(':=:', i) ? 3 : text.startsWith(':=', i) ? 2 : 1);
     const t = text.slice(i, to);
     out.push({ text: t, u: word ? key(t) : t, word, from: i, to });
     i = to;
@@ -124,12 +127,17 @@ export function schema(bytes) {
     if (is('RENAMED')) fail('RENAMED is not read', peek().from);
     return { name: t.text, from: t.from, to: t.to, redeclares: { entity, attribute: t.text } };
   };
-  // UNIQUE and WHERE rules: an optional label, then a body stepped over.
+  // UNIQUE and WHERE rules: an optional label, then a body stepped over. A body holds no `:` outside brackets, nor starts
+  // as a type or a section does: either is an attribute or a section after the rules, refused, not read as a rule.
+  // ponytail: `b : IfcLabel;` after WHERE reads as a rule labelled b, a name alone being a body EXPRESS allows.
   const rules = (out, ...ends) => {
     while (!ends.some(is)) {
       let label = null;
       if (peek()?.word && peek(1)?.u === ':') { label = id().text; p++; }
-      if (!over(';')) fail('a rule with no body', peek().from);
+      const first = peek();
+      if (NOT_A_RULE.has(first?.u)) fail(`${first.text} where a rule's body was expected: a declaration out of place`, first.from);
+      if (!over(';', ':')) fail('a rule with no body', peek().from);
+      if (is(':')) fail('a : in a rule\'s body: a declaration out of place', peek().from);
       p++;
       out.push(label);
     }
@@ -226,6 +234,7 @@ export function schema(bytes) {
 
   // What the schema names, it declares: so every question below has an answer.
   const s = { name, from, to, entities, types };
+  const declares = (n, a) => { const x = entities.get(key(n)); return [...x.attributes, ...x.derived, ...x.inverse].some((b) => !b.redeclares && key(b.name) === key(a)); };
   const named = (t, at) => {
     if (t.kind === 'named' && !entities.has(key(t.name)) && !types.has(key(t.name))) fail(`${t.name} is not declared`, at);
     if (t.of) named(t.of, at);
@@ -234,6 +243,10 @@ export function schema(bytes) {
     if (t.kind === 'defined') named(t.underlying, t.from);
     if (t.kind === 'select') for (const m of t.members) named({ kind: 'named', name: m }, t.from);
     if (t.kind === 'enumeration') unique(t.items, `${t.name}'s items`, fail);
+    for (let n = t, seen = new Set(); n?.kind === 'defined' && n.underlying.kind === 'named'; n = types.get(key(n.underlying.name))) {
+      if (seen.has(n)) fail(`${t.name} is defined through a cycle of defined types, back to ${n.name}`, t.from);
+      seen.add(n);
+    }
   }
   for (const e of entities.values()) {
     for (const n of e.supertypes) if (!entities.has(key(n))) fail(`${e.name} is a subtype of ${n}, which is no entity`, e.from);
@@ -241,43 +254,62 @@ export function schema(bytes) {
   for (const e of entities.values()) {
     const above = supertypes(s, e.name);
     if (above.some((n) => key(n) === key(e.name))) fail(`${e.name} is its own supertype`, e.from);
-    const inherited = new Set(above.flatMap((n) => { const x = entities.get(key(n)); return [...x.attributes, ...x.derived, ...x.inverse].filter((a) => !a.redeclares).map((a) => key(a.name)); }));
     const own = [...e.attributes, ...e.derived, ...e.inverse];
     unique(own.filter((a) => !a.redeclares), `${e.name}'s attributes`, fail);
     for (const a of own) {
       if (a.type) named(a.type, a.from);
-      if (a.redeclares ? !inherited.has(key(a.name)) || !above.some((n) => key(n) === key(a.redeclares.entity)) : inherited.has(key(a.name))) {
-        fail(a.redeclares ? `SELF\\${a.redeclares.entity}.${a.name} redeclares no attribute ${e.name} inherits` : `${e.name}.${a.name} is inherited already`, a.from);
-      }
+      if (!a.redeclares) { if (above.some((n) => declares(n, a.name))) fail(`${e.name}.${a.name} is inherited already`, a.from); continue; }
+      // SELF\X.a: X is a supertype, and exactly one of X and its supertypes declares a.
+      const x = a.redeclares.entity, by = above.some((n) => key(n) === key(x)) ? [x, ...supertypes(s, x)].filter((n) => declares(n, a.name)) : [];
+      if (by.length !== 1) fail(by.length ? `SELF\\${x}.${a.name} is declared by ${by.join(' and ')}: which is redeclared is not said` : `SELF\\${x}.${a.name} redeclares no attribute ${e.name} inherits`, a.from);
     }
     for (const v of e.inverse) {
       if (!entities.has(key(v.entity)) || !attributes(s, v.entity).some((a) => key(a.name) === key(v.attribute))) fail(`${e.name}.${v.name} inverts ${v.entity}.${v.attribute}, which is not there`, v.from);
     }
   }
-  return s;
+  return freeze(s);
 }
+
+// The schema and every answer are frozen, so an answer, shared with the schema or with a later answer, cannot be changed
+// under another caller. A Map's own entries are not frozen by JavaScript; they are the caller's to leave alone.
+const freeze = (x) => {
+  if (x === null || typeof x !== 'object' || Object.isFrozen(x)) return x;
+  Object.freeze(x);
+  for (const v of x instanceof Map ? x.values() : Object.values(x)) freeze(v);
+  return x;
+};
+// An answer is worked out once a schema and a question, then given again: a caller may ask per instance.
+const memo = (f) => {
+  const all = new WeakMap();
+  return (s, name, ...rest) => {
+    if (typeof name !== 'string') return f(s, name, ...rest);
+    if (!all.has(s)) all.set(s, new Map());
+    const k = `${key(name)} ${JSON.stringify(rest)}`, m = all.get(s);
+    if (!m.has(k)) m.set(k, freeze(f(s, name, ...rest)));
+    return m.get(k);
+  };
+};
 
 const unique = (list, what, fail) => {
   const seen = new Set();
   for (const x of list) { if (seen.has(key(x.name))) fail(`${what} hold ${x.name} twice`, x.from); seen.add(key(x.name)); }
 };
 
-/** An entity's supertypes, nearest first, by name as written; undefined for a name that is no entity. Any case finds it. */
-export function supertypes(s, name) {
+/** An entity's supertypes, nearest first (its direct ones, then theirs), by name as written; undefined for a name that is no entity. Any case finds it. */
+export const supertypes = memo((s, name) => {
   const e = s.entities.get(key(name));
   if (!e) return undefined;
-  const out = [];
-  const visit = (e) => {
-    for (const n of e.supertypes) {
-      if (out.some((x) => key(x) === key(n))) continue;
-      const x = s.entities.get(key(n));
-      out.push(x.name);
-      if (x !== e) visit(x);
+  const out = [], queue = [e];
+  for (const x of queue) { // the loop walks what it pushes: breadth first
+    for (const n of x.supertypes) {
+      if (out.some((o) => key(o) === key(n))) continue;
+      const y = s.entities.get(key(n));
+      out.push(y.name);
+      queue.push(y);
     }
-  };
-  visit(e);
+  }
   return out;
-}
+});
 
 /** Whether `name` is the entity `of` or one of its subtypes, in any case. */
 export function isKindOf(s, name, of) {
@@ -285,42 +317,46 @@ export function isKindOf(s, name, of) {
 }
 
 /** An entity's subtypes, in the file's order, by name as written: the direct ones, or with `all` every one below it. */
-export function subtypes(s, name, { all = false } = {}) {
+export const subtypes = memo((s, name, { all = false } = {}) => {
   if (!s.entities.has(key(name))) return undefined;
   const out = [];
   for (const e of s.entities.values()) {
     if (all ? key(e.name) !== key(name) && isKindOf(s, e.name, name) : e.supertypes.some((n) => key(n) === key(name))) out.push(e.name);
   }
   return out;
-}
+});
 
 /**
- * An entity's explicit attributes in STEP physical-file order: its supertypes' first, from the root down, then its own. Each `{ name, entity, optional, type, derived }`: `entity` declares it; `derived` is true where a subtype on the way down redeclares it as derived, a place that still stands in the file and holds `*`. An explicit attribute redeclared explicit keeps its place, with the type and OPTIONAL of the redeclaration. Undefined for a name that is no entity.
+ * An entity's explicit attributes in STEP physical-file order: its supertypes' first, from the root down, then its own. Each `{ name, entity, optional, type, derived }`: `entity` declares it; `derived` is true where a subtype on the way down redeclares it as derived, a place that still stands in the file and holds `*`. An explicit attribute redeclared explicit keeps its place, with the type and OPTIONAL of the redeclaration. A redeclaration `SELF\X.a` is of the `a` X declares or inherits, so two supertypes may each give an `a`. Undefined for a name that is no entity.
  * ponytail: several supertypes are taken depth first, left to right, each once, as one instance of the entity; that this is Part 21's order for several supertypes is not checked against any file, since no IFC schema has an entity with two.
  */
-export function attributes(s, name) {
+export const attributes = memo((s, name) => {
   const e = s.entities.get(key(name));
   if (!e) return undefined;
   const out = [], seen = new Set();
-  const at = (n) => out.find((a) => key(a.name) === key(n));
+  const at = ({ name, redeclares }) => out.find((a) => key(a.name) === key(name) && isKindOf(s, redeclares.entity, a.entity));
   const visit = (e) => {
     if (seen.has(e)) return;
     seen.add(e);
     for (const n of e.supertypes) visit(s.entities.get(key(n)));
     for (const a of e.attributes) {
-      if (a.redeclares) { if (at(a.name)) Object.assign(at(a.name), { optional: a.optional, type: a.type }); }
+      if (a.redeclares) { if (at(a)) Object.assign(at(a), { optional: a.optional, type: a.type }); }
       else out.push({ name: a.name, entity: e.name, optional: a.optional, type: a.type, derived: false });
     }
-    for (const d of e.derived) if (d.redeclares && at(d.name)) at(d.name).derived = true;
+    for (const d of e.derived) if (d.redeclares && at(d)) at(d).derived = true;
   };
   visit(e);
   return out;
-}
+});
 
 /**
- * What a type finally is, through its chain of defined types: `{ kind: 'enumeration', name, items, chain }` with the items' names, `{ kind: 'select', name, members, flat, chain }` with its members and, in `flat`, every member a select inside it holds, selects left out, each once; `{ kind: 'entity', name, chain }`; or a simple type or an aggregate as data (see `schema`) with its `chain`. `chain` is the names of the defined types walked through, from the one asked; empty when the name asked is itself the enumeration, the select or the entity. Undefined for a name that is not declared. Any case finds it.
+ * What a type finally is, through its chain of defined types: `{ kind: 'enumeration', name, items, chain }` with the items' names, `{ kind: 'select', name, members, flat, chain }` with its members and, in `flat`, every member a select inside it holds, selects left out, each once; `{ kind: 'entity', name, chain }`; or a simple type or an aggregate as data (see `schema`) with its `chain`. `chain` is the names of the defined types walked through, from the one asked; empty when the name asked is itself the enumeration, the select or the entity. Undefined for a name that is not declared. Any case finds it. `type` is a name, or a type as data, as `attributes` and `schema` give one: a named type is resolved by its name, any other answers itself with an empty `chain`.
  */
-export function resolve(s, name) {
+export const resolve = memo((s, name) => {
+  if (typeof name !== 'string') {
+    if (typeof name?.kind !== 'string') throw new TypeError('a type is a name or a type as data');
+    return name.kind === 'named' ? resolve(s, name.name) : freeze({ ...name, chain: [] });
+  }
   const chain = [];
   for (let n = name; ;) {
     const t = s.types.get(key(n));
@@ -343,7 +379,7 @@ export function resolve(s, name) {
     if (t.underlying.kind !== 'named') return { ...t.underlying, chain };
     n = t.underlying.name;
   }
-}
+});
 
 /** The names the writer writes, by path, and the declarations it locates. */
 const names = (s) => {

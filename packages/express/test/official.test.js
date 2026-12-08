@@ -33,7 +33,8 @@ if (!read.size) {
       assert.equal(s.types.size, text.match(/^TYPE /gm).length, s.name);
     }
     if (defaults) {
-      assert.deepEqual([...read.keys()].sort(), ['IFC2X3', 'IFC4']);
+      // These two at least: IFC 4.3's, or any other, may lie beside them.
+      for (const n of ['IFC2X3', 'IFC4']) assert.ok(read.has(n), `${n} at ${schemas}`);
       assert.deepEqual([read.get('IFC2X3').entities.size, read.get('IFC2X3').types.size, read.get('IFC4').entities.size, read.get('IFC4').types.size], [653, 327, 776, 397]);
       assert.deepEqual(attributes(read.get('IFC4'), 'IFCWALL').map((a) => a.name), ['GlobalId', 'OwnerHistory', 'Name', 'Description', 'ObjectType', 'ObjectPlacement', 'Representation', 'Tag', 'PredefinedType']);
     }

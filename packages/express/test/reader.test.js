@@ -159,3 +159,45 @@ test('refusals: not EXPRESS, cut short anywhere, what it does not read, a schema
     assert.doesNotThrow(() => of(text.slice(0, end)));
   }
 });
+
+test('what reviewers fed it: a section out of place, a line ending in CR, a redeclaration by its group, a cycle of defined types', () => {
+  // An attribute or a section after the rules is refused, never read as a rule.
+  refused('SCHEMA T; ENTITY A; a : REAL; WHERE W1 : a > 0; b : REAL; END_ENTITY; END_SCHEMA;', /REAL where a rule's body was expected/);
+  refused('SCHEMA T; ENTITY A; a : REAL; WHERE W1 : a > 0; b, c : REAL; END_ENTITY; END_SCHEMA;', /a : in a rule's body/);
+  refused('SCHEMA T; ENTITY A; a : REAL; UNIQUE U1 : a; DERIVE d : REAL := 1.0; END_ENTITY; END_SCHEMA;', /DERIVE where a rule's body was expected/);
+  refused('SCHEMA T; ENTITY A; a : REAL; UNIQUE U1 : a; INVERSE i : SET OF A FOR a; END_ENTITY; END_SCHEMA;', /INVERSE where/);
+  refused('SCHEMA T; ENTITY A; a : REAL; UNIQUE U1 : a; UNIQUE a; END_ENTITY; END_SCHEMA;', /UNIQUE where/);
+  refused('SCHEMA T; TYPE t = REAL; WHERE SELF > 0; WHERE SELF < 1; END_TYPE; END_SCHEMA;', /WHERE where/);
+  // The instance comparisons are one token each, so a rule may hold them.
+  assert.deepEqual(of('SCHEMA T; ENTITY A; a, b : A; WHERE W1 : a :=: b; W2 : a :<>: b; END_ENTITY; END_SCHEMA;').entities.get('A').where, ['W1', 'W2']);
+  // A tail remark ends at CR as at LF.
+  const cr = of('SCHEMA T;\r\nENTITY A; -- note\r a : REAL;\r\n b : REAL;\r\nEND_ENTITY;\r\nEND_SCHEMA;\r\n');
+  assert.deepEqual(cr.entities.get('A').attributes.map((a) => a.name), ['a', 'b']);
+  assert.equal(of('SCHEMA T;\rENTITY A; -- note\ra : REAL;\rEND_ENTITY;\rEND_SCHEMA;\r').entities.get('A').attributes.length, 1);
+  // SELF\B.x is B's x, whichever supertype came first with an x of its own.
+  const two = 'SCHEMA T; TYPE P = REAL; END_TYPE; ENTITY A; x : OPTIONAL REAL; END_ENTITY; ENTITY B; x : OPTIONAL INTEGER; END_ENTITY; ENTITY C SUBTYPE OF (A, B); END_ENTITY;';
+  const rows = (s, n) => attributes(s, n).map((a) => `${a.entity}.${a.name}${a.optional ? '?' : ''}${a.derived ? '*' : ''}:${a.type.name}`);
+  assert.deepEqual(rows(of(`${two} ENTITY D SUBTYPE OF (C); DERIVE SELF\\B.x : INTEGER := 1; END_ENTITY; END_SCHEMA;`), 'D'), ['A.x?:REAL', 'B.x?*:INTEGER']);
+  assert.deepEqual(rows(of(`${two} ENTITY D SUBTYPE OF (C); SELF\\B.x : P; END_ENTITY; END_SCHEMA;`), 'D'), ['A.x?:REAL', 'B.x:P']);
+  // A redeclaration names the entity that has the attribute, and only one.
+  refused('SCHEMA s; ENTITY A; a : REAL; END_ENTITY; ENTITY B; b : REAL; END_ENTITY; ENTITY C SUBTYPE OF (A,B); DERIVE SELF\\B.a : REAL := 1; END_ENTITY; END_SCHEMA;', /SELF\\B\.a redeclares no attribute C inherits/);
+  refused(`${two} ENTITY D SUBTYPE OF (C); END_ENTITY; ENTITY E SUBTYPE OF (D); DERIVE SELF\\C.x : REAL := 1; END_ENTITY; END_SCHEMA;`, /SELF\\C\.x is declared by A and B/);
+  // A defined type that comes back to itself is refused, where resolve would never end.
+  refused('SCHEMA s; TYPE A = A; END_TYPE; END_SCHEMA;', /A is defined through a cycle of defined types, back to A/);
+  refused('SCHEMA s; TYPE A = B; END_TYPE; TYPE B = C; END_TYPE; TYPE C = B; END_TYPE; END_SCHEMA;', /A is defined through a cycle of defined types, back to B/);
+});
+
+test('answers: nearest supertypes first, a type as data resolved, frozen, and given again', () => {
+  const s = of('SCHEMA s; ENTITY C; END_ENTITY; ENTITY A SUBTYPE OF (C); END_ENTITY; ENTITY B; END_ENTITY; ENTITY D SUBTYPE OF (A, B); END_ENTITY; END_SCHEMA;');
+  assert.deepEqual(supertypes(s, 'D'), ['A', 'B', 'C']);
+  // What attributes gives as a type, resolve takes.
+  const climber = attributes(awkward, 'Climber');
+  assert.deepEqual(resolve(awkward, climber.find((a) => a.name === 'InBed').type), { kind: 'entity', name: 'RaisedBed', chain: [] });
+  assert.deepEqual(resolve(awkward, climber.find((a) => a.name === 'Tags').type), { kind: 'list', bounds: [0, null], unique: true, optional: false, of: { kind: 'named', name: 'Code' }, chain: [] });
+  // Nothing a caller is given can change the schema, or the next answer.
+  assert.throws(() => resolve(awkward, 'AnySelect').members.push('Z'), TypeError);
+  assert.throws(() => { climber[0].type.name = 'X'; }, TypeError);
+  assert.throws(() => { awkward.entities.get('THING').attributes.pop(); }, TypeError);
+  // Worked out once a schema: asked again, the very same answer.
+  for (const [f, ...rest] of [[resolve, 'AnySelect'], [attributes, 'CLIMBER'], [supertypes, 'Climber'], [subtypes, 'Thing', { all: true }]]) assert.equal(f(awkward, ...rest), f(awkward, ...rest.map((x) => typeof x === 'string' ? x.toLowerCase() : x)));
+});
