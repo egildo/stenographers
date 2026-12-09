@@ -80,7 +80,7 @@ test('refused: encryption, a method other than 0 and 8, zip64, several disks', (
   refused(patched(z, c + 34, 1), /another disk/);
 });
 
-test('refused: a local header that disagrees with its central record, a data descriptor that does', () => {
+test('refused: a local header that disagrees with its central record, a data descriptor that does', async () => {
   const z = zip([{ name: 'ab', data: 'xyz' }]), x = archive(z).entries[0], c = x.at.central.from;
   refused(patched(z, x.from + 8, 0), /disagrees/);
   refused(patched(z, x.from + 6, 0x808), /disagrees/);
@@ -91,6 +91,11 @@ test('refused: a local header that disagrees with its central record, a data des
   refused(patched(d, y.at.descriptor.from + 8, 99, 4), /data descriptor/);
   const half = zip([{ name: 'ab', data: 'xyz', descriptor: true }]);
   refused(patched(half, archive(half).entries[0].from + 14, 1, 4), /disagrees/);
+  // Info-ZIP's zip writing to a pipe zeroes the local CRC and compressed size but keeps the size: that is read.
+  const piped = patched(half, archive(half).entries[0].from + 22, 3, 4), p = archive(piped).entries[0];
+  assert.equal(text(await content(piped, p)), 'xyz');
+  refused(patched(piped, p.from + 22, 4, 4), /disagrees/);
+  refused(patched(piped, p.from + 22, 0xffffffff, 4), /zip64/);
 });
 
 test('refused: a declared size over the limit, a stored size that is not its size, a name twice, overlapping entries, a broken central directory', () => {

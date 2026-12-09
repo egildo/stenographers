@@ -70,8 +70,8 @@ archive's whole bytes.
 - zip64, by its end locator, a field at its 0xFFFF or 0xFFFFFFFF, or an entry's;
 - an archive over several disks, or an entry on another;
 - an encrypted entry (bit 0, 6 or 13), a compression method other than 0 and 8, a stored entry whose two sizes differ;
-- a local header that disagrees with its central record: its flags, method, name, or, unless a data descriptor
-  follows and they are zero, its CRC and sizes; a data descriptor, with or without its signature, that disagrees;
+- a local header that disagrees with its central record: its flags, method, name, or its CRC and sizes, each of
+  which may instead be zero when a data descriptor follows; a data descriptor, with or without its signature, that disagrees;
 - an entry declaring more than `limit` bytes;
 - a name twice, said by name;
 - two entries that share a byte, or an entry and the central directory: overlapping entries are how a small zip claims
@@ -111,8 +111,8 @@ and from the start. A 64 MiB zip bomb declaring 10 bytes is stopped at its first
 
 When buildingSMART's BCF-XML repository lies beside this one as `bcf-official` (or `BCF_OFFICIAL` names its `Test
 Cases` folder), its files are read where they lie, never copied (CC BY-ND 4.0): its 71 `.bcf` and `.bcfzip` files,
-385 entries, give the names Info-ZIP's `unzip -Z1` lists, in its order, and the bytes `unzip -p` gives, each entry's
-CRC checked. The `.bcf` files under an `unzipped` folder are markup, not zips, and are left out.
+385 entries, give the names Info-ZIP's `unzip -Z1` lists, in its order, and, all of a file's entries
+together in that order, the bytes `unzip -p` gives, each entry's size and CRC checked on its own. The `.bcf` files under an `unzipped` folder are markup, not zips, and are left out.
 
 It passes the shape and determinism of [`@stenographers/stenography`](../stenography/spec.md) 0.3.0, with the five
 laws above known to fail and said why.

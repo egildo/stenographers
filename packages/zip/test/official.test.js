@@ -1,6 +1,7 @@
 // buildingSMART's BCF test cases (CC BY-ND 4.0: read where they lie, never copied in), every .bcf and .bcfzip a zip,
 // each entry's bytes checked against its CRC-32 and against Info-ZIP's unzip, an independent reader: the same names
-// in the same order (`unzip -Z1`) and the same bytes, entry after entry (`unzip -p`). The .bcf files under an
+// in the same order (`unzip -Z1`) and the same bytes, all of a file's entries
+// together (`unzip -p`), each entry's own size and CRC-32 checked by `content`. The .bcf files under an
 // `unzipped` folder are markup, not zips, and are left out.
 import fs from 'node:fs';
 import path from 'node:path';

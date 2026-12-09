@@ -12,3 +12,7 @@
   disagrees, an entry over the limit, a name twice, overlapping entries. Provenance's ZIP writer, by shape, locates
   every entry and writes none. Against buildingSMART's BCF test cases, every entry of 71 files is what Info-ZIP's
   `unzip` reads.
+- **A zip Info-ZIP's `zip` writes to a pipe is read.** Before its first release, a reviewer gave it `zip -r - . | cat`,
+  which `unzip` reads and it refused: with a data descriptor, that local header zeroes the CRC and compressed size
+  and keeps the size. Each of the three may now be zero on its own, or the central record's; the data descriptor is
+  checked as before. A local header with zip64's sizes is refused as zip64, not as a disagreement.

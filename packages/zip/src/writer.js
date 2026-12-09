@@ -60,8 +60,10 @@ export function archive(bytes, { limit = 256 * MiB } = {}) {
     need(l, local.to - l, `${JSON.stringify(name)}'s local header`);
     const descriptor = (flags & 8) !== 0;
     if (u16(l + 6) !== flags || u16(l + 8) !== method || u16(l + 26) !== nameLength || !raw.every((b, i) => bytes[l + 30 + i] === b)) throw say('its local header disagrees with its central record');
-    const zeros = descriptor && !u32(l + 14) && !u32(l + 18) && !u32(l + 22);
-    if (!zeros && (u32(l + 14) !== crc || u32(l + 18) !== compressed || u32(l + 22) !== size)) throw say('its local header disagrees with its central record');
+    if (u32(l + 18) === 0xffffffff || u32(l + 22) === 0xffffffff) throw say('a zip64 entry, by its local header, not read');
+    // Each may be zero on its own: Info-ZIP's zip, writing to a pipe, zeroes the CRC and compressed size and keeps the size.
+    const agrees = (i, v) => u32(i) === v || (descriptor && u32(i) === 0);
+    if (!agrees(l + 14, crc) || !agrees(l + 18, compressed) || !agrees(l + 22, size)) throw say('its local header disagrees with its central record');
     const data = { from: local.to, to: local.to + compressed };
     need(data.from, compressed, `${JSON.stringify(name)}'s data`);
     let d = null;
