@@ -1,4 +1,4 @@
-# stenographers
+# <img src="docs/logo.svg" alt="stenographers" width="380">
 
 Writers that write an edited value back over its old bytes, in the author's style, and touch nothing else. A
 *writer* is anything with the shape; a *stenographer* is a writer that passes the suite.
