@@ -57,6 +57,10 @@ const again = await pack([...await Promise.all(archive(bytes).entries.map(async 
 - `modified`, a Date, written as its UTC date and time, to the even second below, as a zip's DOS time holds them. Left
   out, the time written is the DOS epoch, 1980-01-01 00:00:00: never the clock's, so the same entries give the same
   bytes. `archive` reads no time, so an entry read and packed again is given the epoch unless its caller says one.
+  A DOS time has no zone, and readers take it as their own local time: Info-ZIP's `unzip` stamps a file it extracts
+  with those fields in its own zone, so the instant it shows is off by its offset from UTC (2024-02-29T23:59:59Z
+  extracts as 23:59:58 at +01:00), while Python's `zipfile` gives the fields as written. To have extractors show a
+  local wall time, give the Date whose UTC fields are that time's: `new Date(Date.UTC(y, m, d, h, min, s))`.
 - Every other field is ignored, so an entry `archive` gave is taken as it is, with its bytes: `{ ...entry, bytes }`.
   Its `method` too: `pack` chooses again.
 
@@ -69,7 +73,7 @@ Version 2.0 needed and made by, on MS-DOS: a directory's external attributes are
 so no Unix permission is written. The same entries give the same bytes on one platform; another platform's
 `CompressionStream` may deflate otherwise, and every reader inflates either.
 
-Refused, before anything is deflated:
+Refused, each before anything is deflated but an archive past 4 GiB, whose size is known only once its entries are:
 
 - a TypeError: `entries` not an array; a name not a string; bytes not a Uint8Array (an ArrayBuffer, an array, left out
   on a file); a time not a Date;

@@ -43,7 +43,7 @@ test('pack, round trip: archive and content read back the same names in the same
   for (const [what, entries] of Object.entries(archives)) assert.deepEqual(await readBack(await pack(entries)), given(entries), what);
 });
 
-test('pack: deflated where smaller, else stored; bit 11 set only where a name is not ASCII; the same entries give the same bytes', async () => {
+test('pack: deflated where smaller, else stored; bit 11 set only where a name is not ASCII; made by 2.0 on MS-DOS, a directory DOS\'s; the same entries give the same bytes', async () => {
   const at = async (entries) => archive(await pack(entries)).entries;
   assert.deepEqual((await at(archives.large))[0].method, 8);
   assert.ok((await at(archives.large))[0].compressed < archives.large[0].bytes.length / 4);
@@ -51,6 +51,9 @@ test('pack: deflated where smaller, else stored; bit 11 set only where a name is
   assert.deepEqual((await at(archives.empty)).map((e) => [e.method, e.compressed, e.directory]), [[0, 0, false], [0, 0, true]]);
   assert.deepEqual((await at(archives.accented)).map((e) => e.flags), [0x800, 0x800, 0x800]);
   assert.deepEqual((await at(archives.ascii)).map((e) => e.flags), [0, 0]);
+  // Made by 2.0 on MS-DOS (the high byte 0), and so DOS's external attributes: the directory bit on a directory, nothing on a file.
+  const z = await pack(archives.empty), central = (e, i, n) => z.subarray(e.at.central.from + i, e.at.central.from + i + n).reduce((v, b, k) => v + b * 2 ** (8 * k), 0);
+  assert.deepEqual(archive(z).entries.map((e) => [e.name, central(e, 4, 2), central(e, 38, 4)]), [[archives.empty[0].name, 20, 0], [archives.empty[1].name, 20, 0x10]]);
   for (const entries of Object.values(archives)) assert.deepEqual(await pack(entries), await pack(entries));
   // A directory's bytes may be left out, or given empty: the same zip.
   assert.deepEqual(await pack([{ name: 'd/' }]), await pack([{ name: 'd/', bytes: new Uint8Array() }]));
@@ -116,10 +119,10 @@ test('pack, against Info-ZIP\'s unzip: -t finds no error, -Z the names, sizes, C
   }
 });
 
-test('pack, against Python\'s zipfile: testzip finds no error; the names, sizes, CRCs, times, flags and bytes', { skip: !python && 'no python3 on this system' }, async () => {
+test('pack, against Python\'s zipfile: testzip finds no error; the names, sizes, CRCs, times, flags, maker, attributes and bytes', { skip: !python && 'no python3 on this system' }, async () => {
   const script = `import sys, json, zipfile, hashlib
 z = zipfile.ZipFile(sys.argv[1])
-print(json.dumps({"bad": z.testzip(), "entries": [[i.filename, i.file_size, i.CRC, i.flag_bits, list(i.date_time), hashlib.sha256(z.read(i)).hexdigest()] for i in z.infolist()]}))`;
+print(json.dumps({"bad": z.testzip(), "entries": [[i.filename, i.file_size, i.CRC, i.flag_bits, list(i.date_time), i.create_system, i.create_version, i.external_attr, hashlib.sha256(z.read(i)).hexdigest()] for i in z.infolist()]}))`;
   const stamped = [...archives.accented, { name: 'stamped', bytes: bytes('t'), modified: new Date('2026-12-10T10:20:31Z') }];
   for (const [what, entries] of Object.entries({ ...archives, stamped })) {
     const f = path.join(tmp, `${what}.py.zip`);
@@ -128,7 +131,7 @@ print(json.dumps({"bad": z.testzip(), "entries": [[i.filename, i.file_size, i.CR
     assert.equal(got.bad, null, what);
     assert.deepEqual(got.entries, entries.map((e) => {
       const b = e.bytes ?? new Uint8Array(), m = e.modified;
-      return [e.name, b.length, crc32(b), /^[\x00-\x7f]*$/.test(e.name) ? 0 : 0x800, m ? [m.getUTCFullYear(), m.getUTCMonth() + 1, m.getUTCDate(), m.getUTCHours(), m.getUTCMinutes(), m.getUTCSeconds() & ~1] : [1980, 1, 1, 0, 0, 0], sha(b)];
+      return [e.name, b.length, crc32(b), /^[\x00-\x7f]*$/.test(e.name) ? 0 : 0x800, m ? [m.getUTCFullYear(), m.getUTCMonth() + 1, m.getUTCDate(), m.getUTCHours(), m.getUTCMinutes(), m.getUTCSeconds() & ~1] : [1980, 1, 1, 0, 0, 0], 0, 20, e.name.endsWith('/') ? 0x10 : 0, sha(b)];
     }), what);
   }
 });
