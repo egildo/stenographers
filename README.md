@@ -18,7 +18,8 @@ Writers that write an edited value back over its old bytes, in the author's styl
   in: the schema as data, an entity's attributes in STEP physical-file order, and a name over its old bytes.
 - [`@stenographers/zip`](packages/zip): a zip read into plain data, for the BCF files buildingSMART specifies: each
   entry checked against its local header, its bytes inflated by the platform and checked against their CRC, its byte
-  ranges kept for a write over them. It writes nothing yet.
+  ranges kept for a write over them; and `pack`, a new zip written from names and bytes, deflated by the platform. Its
+  writer by shape writes nothing yet.
 
 ## Planned
 
