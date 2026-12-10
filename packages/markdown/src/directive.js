@@ -1,7 +1,7 @@
 // The directive: core's rule (BelType's packages/core/src/plugins/directives.js) and the container's stenographer, which ./write.js's `block` asks for the element a container directive means. `directives` marks each container and leaf directive of a tree of the plain parse, in place, with the element core gives it (`data.hName`, `data.hProperties`): a built-in's or a binding's tag and class, any other name a `div` (a leaf a `span`) of class `directive directive-name`, the author's attributes over the class (an author's `.class` replaces it, as core's spread does). A binding's container takes its `title` attribute, or the binding's default title, as a first paragraph of class `directive-title` (`data.directiveTitle`, which ./html.js's `hastOf` draws), the attribute not written on the element. Its children and their positions are left as they are.
 //
 // The container's write: `:::name[label]{attributes}` … `:::` over its old bytes. Its first `p` after the title is the label when the directive has one (to-hast renders it as a paragraph flagged `directiveLabel`). The opening line and the closing fence keep their bytes; a label that changed is written inside its brackets; a title that changed is written inside its attribute's quotes, an attribute added or removed alone; the content is a flow (./flow.js) over the old blocks, paired with the new by meaning from both ends inward and in order in the middle when the counts match. A nested directive is one of those blocks, so writeNode routes it back here. The result is read back and refuses unless it means the element; an unclosed directive refuses.
-import { isBlock, span, start, end, inline } from './write.js';
+import { isBlock, span, start, end, inline, readBack } from './write.js';
 import { parseMarkdown } from './parse.js';
 import { domOf, means, bare } from './html.js';
 import { writeFlow } from './flow.js';
@@ -168,8 +168,8 @@ export function directive(el, md, ctx) {
   const out = `${head}\n${body}${text.slice(lastNl + 1, b)}`;
 
   // Read back as a whole; a title deleted reads back as the default one, which is what core shows.
-  const back = parseMarkdown(ctx.defs ? `${out}\n\n${ctx.defs}` : out, ctx.markdown).children[0];
-  const dom = back?.type === 'containerDirective' && end(back) === out.length && domOf(back).find((d) => d.nodeType === 1);
+  const { md: back, dom: read } = readBack(out, ctx);
+  const dom = back?.type === 'containerDirective' && end(back) === out.length && read;
   if (!dom) return null;
   const mine = bare(el);
   if (!titleEl?.textContent) {
