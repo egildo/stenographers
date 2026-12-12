@@ -19,7 +19,7 @@ const read = (bytes) => {
   const paths = a.entries.map((x) => path(x.name));
   return { paths, at: (p) => (paths.includes(p) ? null : undefined) };
 };
-const writes = 'an entry holds bytes, which no EditData is, and 0.1.0 writes nothing';
+const writes = 'an entry holds bytes, which no EditData is, and the writer by shape writes nothing (pack, beside it, writes a whole new zip)';
 
 run({
   writer: zipWriter(),

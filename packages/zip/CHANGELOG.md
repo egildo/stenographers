@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 — 2026-12-10
+
+- **`pack` writes a new zip.** A plain function beside the reading: `pack(entries, { limit })`, entries
+  `{ name, bytes, modified }` in their order, gives a promise of a zip that `unzip` and Python's `zipfile` read. Each
+  entry deflated by the platform's `CompressionStream` where that is smaller, else stored, with its CRC-32; a name not
+  pure ASCII in UTF-8 with bit 11 set; a time only when given, else the DOS epoch, so the same entries give the same
+  bytes. An entry `archive` gave is taken as it is, with its bytes. Refused, by name: what is not of its types, an
+  empty, absolute, backslashed, NUL-holding, `..`-stepping, ill-formed or overlong name, a name twice, a directory with
+  bytes, a time a zip cannot hold, entries past `limit` (256 MiB together unless given), and whatever zip64 would need.
+  The writer by shape still writes nothing, and `@stenographers/stenography` is unchanged: an `EditData` holds no
+  bytes, and its `write` answers at once.
+
 ## 0.1.0 — 2026-12-09
 
 - **First version: a zip read, and one entry's bytes.** `archive` reads a zip from its central directory into plain

@@ -1,4 +1,5 @@
 // Provenance's XML writer, by shape (nothing here imports Provenance). The file is UTF-8 XML 1.0 with namespaces, a BOM allowed: the subset an IDS file (buildingSMART's Information Delivery Specification) is written in. A path is a JSON Pointer over the element tree: each step is a child element's position among its parent's child elements, from 0, and a last step `@name` names an attribute by its name as written (`/1/0/@xsi:schemaLocation`); `""` is the root element. The value at an attribute is its value; at a leaf, an element with no child elements and a start and an end tag, its text. A write is a splice of the bytes inside the attribute's quotes or between the leaf's tags, escaped in the author's quote and line ending. Bytes are counted here and nowhere else.
+// Beside it, two plain functions: `make`, a new document from plain data, and `insert`, an element put into a document by one insertion of bytes.
 // ponytail: UTF-8 only, no DTD, only the five predefined entities.
 
 const encoder = new TextEncoder();
@@ -138,6 +139,114 @@ const index = (top) => {
   }
   return into;
 };
+
+// An element made from plain data, `{ name, attributes, children }`, as one line of markup: attributes in their order, quoted `"`, and escaped as `write` escapes them; text escaped as `write`
+// escapes a leaf's, an LF written as `eol`; an element with no children written `<a/>`. Refused: a TypeError for what is not of those types, a RangeError for what XML 1.0 cannot hold.
+// ponytail: recursion, so a tree some thousands deep meets the stack's limit, itself a RangeError; a BCF is a few levels deep.
+const ESCAPE = { '&': '&amp;', '<': '&lt;', '"': '&quot;', '\t': '&#9;', '\n': '&#10;', '\r': '&#13;' };
+const chars = (s, what) => {
+  if (!s.isWellFormed()) throw new RangeError(`${what} holds a lone surrogate, which UTF-8 does not write`);
+  const bad = NOT_CHAR.exec(s);
+  if (bad) throw new RangeError(`${what} holds U+${bad[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}, a character XML 1.0 does not allow`);
+};
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+function markup(e, eol) {
+  if (!isObject(e) || typeof e.name !== 'string') throw new TypeError('an element is an object { name, attributes, children }, its name a string');
+  const { name, attributes = {}, children = [] } = e;
+  if (!QNAME.test(name)) throw new RangeError(`${JSON.stringify(name)} is not a name XML writes: a QName`);
+  // A plain object, every key its own, enumerable and a string: a Map, a Date or an inherited key would be dropped unseen.
+  const plain = isObject(attributes) && [Object.prototype, null].includes(Object.getPrototypeOf(attributes)) && Reflect.ownKeys(attributes).length === Object.keys(attributes).length;
+  if (!plain) throw new TypeError(`the attributes of <${name}> are a plain object, a name to each value`);
+  if (!Array.isArray(children)) throw new TypeError(`the children of <${name}> are an array of strings and elements`);
+  let s = `<${name}`;
+  for (const [n, v] of Object.entries(attributes)) {
+    if (!QNAME.test(n)) throw new RangeError(`<${name}> has ${JSON.stringify(n)}, which is not a name XML writes: a QName`);
+    if (typeof v !== 'string') throw new TypeError(`the attribute ${n} of <${name}> is a string, not ${typeof v}`);
+    chars(v, `the attribute ${n} of <${name}>`);
+    s += ` ${n}="${v.replace(/[&<"\t\n\r]/g, (c) => ESCAPE[c])}"`;
+  }
+  if (!children.length) return `${s}/>`;
+  s += '>';
+  // Adjacent strings are one text, escaped whole: `]]` and `>` given apart are `]]>` together.
+  let t = '';
+  const flush = () => {
+    chars(t, `the text of <${name}>`);
+    // CR before LF, as in `write`: the line ending written for an LF is not escaped again.
+    s += t.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll(']]>', ']]&gt;').replaceAll('\r', '&#13;').replaceAll('\n', eol);
+    t = '';
+  };
+  for (const c of children) {
+    if (typeof c === 'string') { t += c; continue; }
+    flush();
+    s += markup(c, eol);
+  }
+  flush();
+  return `${s}</${name}>`;
+}
+/** An element as `root` read it is the element given: its name, attributes, namespace declarations, child elements, and a leaf's text. Mixed content's text is not read, so not compared. */
+const same = (g, e) => {
+  const all = Object.entries(g.attributes ?? {}), kids = (g.children ?? []).filter((c) => typeof c !== 'string');
+  const declares = (n) => n === 'xmlns' || n.startsWith('xmlns:'), attrs = all.filter(([n]) => !declares(n));
+  return e.name === g.name && attrs.length === e.attributes.size && attrs.every(([n, v]) => e.attributes.get(n)?.value === v)
+    && all.every(([n, v]) => !declares(n) || e.scope.get(n.slice(6)) === v)
+    && kids.length === e.children.length && (kids.length > 0 || e.text === (g.children ?? []).join(''))
+    && kids.every((c, i) => same(c, e.children[i]));
+};
+const readBack = (bytes, path, element, at, n) => {
+  let e;
+  try { e = index(root(bytes)).get(path); } catch (x) { throw new RangeError(`it would not read: ${x.message}`); }
+  if (at !== undefined) e = e.children.length === n + 1 ? e.children[at] : undefined;
+  if (!e || !same(element, e)) throw new RangeError('it would not read back as the data given');
+  return bytes;
+};
+
+/**
+ * A new XML document from plain data: the declaration `<?xml version="1.0" encoding="UTF-8"?>`, an LF, and the element on one line, in UTF-8 with no BOM. The same data gives the same bytes.
+ * Read again by `root` before it is given, and refused when it would not read as the data given.
+ * Throws a TypeError for what is not `{ name: string, attributes?: { [name]: string }, children?: (string | element)[] }`, a RangeError for a name that is no QName, a character XML 1.0 does not
+ * allow or a lone surrogate, and what `root` refuses: an undeclared prefix, an attribute twice under two prefixes, a declaration Namespaces in XML 1.0 forbids.
+ * @param {{ name: string, attributes?: Record<string, string>, children?: (string | object)[] }} element
+ * @returns {Uint8Array}
+ */
+export function make(element) {
+  return readBack(encoder.encode(`<?xml version="1.0" encoding="UTF-8"?>\n${markup(element, '\n')}`), '', element);
+}
+
+/**
+ * A new element put into a document, as a child of the element at `path` (the writer's path), at position `at` among its child elements (its last unless given): one insertion of bytes,
+ * every other byte kept, the element on one line in the file's line ending. Put before a child element, it is followed by the whitespace that stands before that child; put after the last,
+ * preceded by the whitespace before the last; into an element with no child elements, at the start of its content, with none. Into `<a/>`, which has no content, the one byte `/` is
+ * replaced: `<a/>` becomes `<a>…</a>`. Its prefixes are those in scope where it goes. Read again by `root`, the whole document, before it is given.
+ * Throws a SyntaxError for bytes `root` does not read; a TypeError as `make` does, or for bytes not a Uint8Array or a path not a string; a RangeError as `make` does, for a path to no
+ * element, a position past the last, a leaf holding text (it would become mixed content), or a document that would not read back with the element there.
+ * @param {Uint8Array} bytes
+ * @param {string} path
+ * @param {{ name: string, attributes?: Record<string, string>, children?: (string | object)[] }} element
+ * @param {number} [at]
+ * @returns {Uint8Array} the whole document, new bytes
+ */
+export function insert(bytes, path, element, at) {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('the document is a Uint8Array');
+  if (typeof path !== 'string') throw new TypeError(`a path is a string, not ${typeof path}`);
+  const parent = index(root(bytes)).get(path);
+  if (!parent || !('children' in parent)) throw new RangeError(`no element at ${JSON.stringify(path)}`);
+  const kids = parent.children, n = kids.length;
+  at ??= n;
+  if (!Number.isInteger(at) || at < 0 || at > n) throw new RangeError(`${at} is no position among the ${n} child elements of ${JSON.stringify(path)}`);
+  if (!n && /[^ \t\r\n]/.test(parent.text)) throw new RangeError(`${JSON.stringify(path)} holds text: an element there would make it mixed content`);
+  const x = markup(element, /\r\n|\n|\r/.exec(decoder.decode(bytes))?.[0] ?? '\n');
+  // The whitespace that stands before a byte offset: ASCII, so bytes and characters agree.
+  const ws = (i) => { let j = i; while (j > 0 && [0x20, 0x09, 0x0a, 0x0d].includes(bytes[j - 1])) j--; return decoder.decode(bytes.subarray(j, i)); };
+  const [from, to, add] = at < n ? [kids[at].from, kids[at].from, x + ws(kids[at].from)]
+    : n ? [kids[n - 1].to, kids[n - 1].to, ws(kids[n - 1].from) + x]
+      : parent.content ? [parent.content.from, parent.content.from, x]
+        : [parent.to - 2, parent.to - 1, `>${x}</${parent.name}`];
+  const o = encoder.encode(add), out = new Uint8Array(bytes.length - (to - from) + o.length);
+  out.set(bytes.subarray(0, from));
+  out.set(o, from);
+  out.set(bytes.subarray(to), from + o.length);
+  return readBack(out, path, element, at, n);
+}
 
 // Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its shared code.
 const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
