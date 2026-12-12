@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 — 2026-12-12
+
+- **`make` writes a new document, and `insert` adds an element.** Two plain functions beside the reading, so a BCF
+  writer writes no XML of its own. `make(element)` takes `{ name, attributes, children }` and gives the bytes of a
+  document: the UTF-8 declaration, an LF and the element on one line, escaped by the writer's rules, the same data
+  giving the same bytes. `insert(bytes, path, element, at)` puts an element in as a child of the element at a path, at
+  a position, by one insertion of bytes, following the whitespace that stands before its neighbour, and turns `<a/>`
+  into `<a>…</a>` by its one `/`. Both read their bytes again with `root` and give them only when the element reads
+  back as given. Refused, by name: what is not of their types, a name that is no QName, a character XML 1.0 does not
+  allow, a lone surrogate, an undeclared prefix, an attribute twice under two prefixes, a forbidden declaration, a
+  path to no element, a position past the last, a leaf holding text. `xmlWriter` and `root` are unchanged, and so is
+  `@stenographers/stenography`.
+- **Adjacent strings are one text.** Before its first release, the fuzzing gave `]]` and `>` as two strings, which
+  escaped apart wrote `]]>`. They are joined, then escaped.
+
 ## 0.1.0 — 2026-12-07
 
 - **First version: values by position.** Provenance's XML writer, by shape, for UTF-8 XML 1.0 with namespaces, the

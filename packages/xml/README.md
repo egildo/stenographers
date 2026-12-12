@@ -3,6 +3,8 @@
 Write one edited value back into the XML file it was read from, over its old bytes, and touch nothing else. A value
 is an attribute's value or a leaf element's text. It is escaped in the author's quote and the file's line ending, so
 an IDS file (buildingSMART's Information Delivery Specification) edited here is the same file with one value changed.
+Beside the writer, two plain functions: `make` writes a new document from plain data, and `insert` puts a new element
+into a document by one insertion of bytes, as a BCF file's markup takes a comment.
 
 The member knows XML and nothing of IDS: no schema, no element names. Going from a specification to the value of one
 of its facets is the caller's work, on its own model; the writer is given the address the walk ends at.
@@ -19,6 +21,9 @@ One entry, `@stenographers/xml/writer`. It imports nothing, so a page maps one f
 
 - `xmlWriter({ claims })`: Provenance's XML writer, by shape (`claims`, `open` giving `locate` and `write`). No
   features. `claims` answers for `.xml` and `.ids` unless given.
+- `make(element)`: a new document, a Uint8Array, from plain data (below).
+- `insert(bytes, path, element, at)`: the document with a new element put in, a Uint8Array, every other byte kept
+  (below).
 - `root(bytes)`: the root element, each element with its name, its namespace and local name, its path, its span, its
   attributes (each with its value, path and span), the prefixes in scope, its child elements, its content's span and
   a leaf's text: the reading the writer itself uses, so a caller pairs its model with the same bytes and needs no
@@ -30,6 +35,69 @@ const IDS = 'http://standards.buildingsmart.org/IDS';
 const specifications = root(bytes).children.find((e) => e.ns === IDS && e.local === 'specifications');
 for (const s of specifications.children) console.log(s.attributes.get('name')?.value, s.attributes.get('name')?.path);
 ```
+
+**Writing anew.** `make(element) -> Uint8Array`. An element is
+`{ name: string, attributes?: { [name]: string }, children?: (string | element)[] }`:
+
+```js
+import { make, insert, root } from '@stenographers/xml/writer';
+const markup = make({ name: 'Markup', children: [
+  { name: 'Topic', attributes: { Guid: 'a3e9…', TopicType: 'Issue' }, children: [{ name: 'Title', children: ['Più luce'] }] },
+] });
+// <?xml version="1.0" encoding="UTF-8"?>
+// <Markup><Topic Guid="a3e9…" TopicType="Issue"><Title>Più luce</Title></Topic></Markup>
+const topic = root(markup).children[0];
+const again = insert(markup, '', { name: 'Comment', attributes: { Guid: 'c1…' }, children: [/* … */] }, 1); // after the topic
+```
+
+- The bytes are UTF-8 with no BOM: the declaration `<?xml version="1.0" encoding="UTF-8"?>`, an LF, and the element
+  on one line, with no final line break. No indentation: whitespace between elements would be data in a mixed
+  element, and a caller that wants it gives it as text. The same data gives the same bytes.
+- Attributes are written in their order, each `name="value"`. A namespace declaration is an attribute like any
+  other, `xmlns` or `xmlns:p`, and a prefix is good where it is declared, on the element or an ancestor.
+- Children in their order. Adjacent strings are one text. An element with no children is written `<a/>`, one with
+  only `''` is `<a></a>`; both read as the text `''`.
+- Escaped by the writer's rules (**Style**, below), in `"` and with LF as the line ending: an attribute escapes `&`,
+  `<`, `"`, a tab, LF and CR (`&#9;` `&#10;` `&#13;`); text escapes `&`, `<`, `]]>` and CR (`&#13;`). `>` and `'` are
+  written as they are.
+- It is read again by `root` before it is given, and given only when it reads as the data: each name, attribute, namespace
+  declaration and child element, and a leaf's text. Mixed content's text, which `root` does not read, is proved by
+  tests (below).
+
+Refused, each by name:
+
+- a TypeError: an element not an object or its name not a string, attributes not an object, a value not a string,
+  children not an array, a child neither a string nor an element;
+- a RangeError: a name, of an element or an attribute, that is no QName (empty, two colons, a space, a digit first);
+  a value or text holding a lone surrogate, which UTF-8 does not write, or a character XML 1.0 does not allow, said
+  as `U+0001`; and what `root` refuses, said in its words: a prefix not declared, an attribute twice under two
+  prefixes, a declaration Namespaces in XML 1.0 forbids. An attribute twice as written cannot be given: an object
+  holds a name once.
+
+**Adding an element.** `insert(bytes, path, element, at?) -> Uint8Array`. The element, as `make` takes it, goes in as
+a child of the element at `path` (the writer's path), at `at` among its child elements, from 0; its last unless given.
+The bytes are one insertion, and every other byte is kept:
+
+- before a child element, followed by the whitespace that stands before that child;
+- after the last, preceded by the whitespace that stands before the last;
+- into an element with no child elements, at the start of its content, with none around it: `<a>\n  </a>` becomes
+  `<a><b/>\n  </a>`;
+- into `<a/>`, which has no content, the one byte `/` is replaced: `<a/>` becomes `<a><b/></a>`. This is the one case
+  where a byte of the file goes.
+
+So the line ending and indentation of the file are followed where its children stand one to a line. The element
+is written on one line, an LF in its text as the file's line ending (its first break). Its prefixes are those in
+scope where it goes, its unprefixed name in the default namespace there. The whole document is read again by
+`root`, and given only when the element reads back where it was put, as the data given.
+
+Refused, each by name: a SyntaxError for bytes `root` does not read, in its words; a TypeError for bytes not a
+Uint8Array, a path not a string, and as `make`; a RangeError as `make`, and for a path to no element (an attribute's
+path is none), a position not a whole number from 0 to the count of child elements, and a leaf holding text, which an
+element would make mixed content.
+
+**Why plain functions, and not the contract's `write`.** The contract writes one value over its old bytes. A new
+document is not an edit of an old one, and an element is not a value: `make` and `insert` take plain data and give
+bytes, and `@stenographers/stenography` is left as it is.
 
 **The file.** XML 1.0 in UTF-8, with or without a BOM, with namespaces. The declaration, when there is one, says
 version 1.0 and UTF-8 or no encoding, then standalone or not, in that order. A DOCTYPE with no internal subset, once
@@ -85,7 +153,9 @@ as the value given.
 
 ## What it does not do
 
-- **Add or remove** an element or an attribute, rename an element, or write a namespace declaration.
+- **Add an element by the contract's `write`**, remove an element, add or remove an attribute, or rename an
+  element. `insert`, beside the writer, adds an element; nothing removes one.
+- **Indent** a document `make` writes, or the content of an element `insert` gives its first child.
 - **Read a DTD**, or any entity but the five, or any encoding but UTF-8.
 - **Write text in mixed content.** It has no path.
 - **Write text into `<a/>`.** That would rewrite its tag.
@@ -94,6 +164,21 @@ as the value given.
   file is far smaller.
 
 ## Proved by
+
+`make`: each escape and each refusal above, by its message; the BCF shapes a markup and a version
+take, `xmlns:xsi` and `xsi:noNamespaceSchemaLocation` among them, in exact bytes. 2000 random trees from a seeded
+generator, with names not ASCII, prefixes and default namespaces declared, and attributes and text drawn from what
+XML escapes, mixed content among them, read back by `root`, and, since it shares their author, by readers that do
+not: libxml2's `xmllint --noout` finds no error, and Python's `xml.dom.minidom` (run `-I`) gives every name,
+attribute and text, mixed content's too, as given. Each tool is skipped, said so, where the system has none.
+
+`insert`: each position and refusal above, in exact bytes, in a file with CRLF and indentation, into `<a/>`, under
+prefixes and a default namespace. In both fixtures, at every position of every element that holds no text; when
+`BCF_OFFICIAL` names buildingSMART's BCF test cases, in every `markup.bcf` of its 71 files, unzipped in memory by
+`@stenographers/zip` where they lie, at the first and the last position of every element that holds no text: 1109
+insertions. Every one changes the file by one insertion, `/` of `<a/>` the one byte taken, and `xmllint` reads it.
+
+`xmlWriter`:
 
 Two fixtures written by hand: `native.ids`, in the style of the IDS generator (LF, no final newline, a default
 namespace, `xs:restriction` with facets written ` />`, non-ASCII text), and `awkward.ids`, with what other authors
