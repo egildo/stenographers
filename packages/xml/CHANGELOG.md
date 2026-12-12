@@ -14,6 +14,8 @@
   `@stenographers/stenography`.
 - **Adjacent strings are one text.** Before its first release, the fuzzing gave `]]` and `>` as two strings, which
   escaped apart wrote `]]>`. They are joined, then escaped.
+- **Attributes are a plain object.** Before its first release, a Map, a Date or an object with inherited keys was
+  written as no attributes at all. Such attributes are refused with a TypeError.
 
 ## 0.1.0 — 2026-12-07
 

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { make, insert, root } from '../src/writer.js';
@@ -24,10 +24,13 @@ const seeded = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.im
 /** Every element under one, itself first. */
 const all = (e) => [e, ...e.children.flatMap(all)];
 
-/** xmllint reads each file without an error, or the test is skipped where there is none. */
+/** xmllint reads each file and says nothing, or the test is skipped where there is none: a namespace error is said, and exits 0. */
 function lint(files) {
   if (!xmllint || !files.length) return;
-  for (let i = 0; i < files.length; i += 500) execFileSync('xmllint', ['--noout', ...files.slice(i, i + 500)], { stdio: ['ignore', 'ignore', 'pipe'] });
+  for (let i = 0; i < files.length; i += 500) {
+    const r = spawnSync('xmllint', ['--noout', ...files.slice(i, i + 500)], { encoding: 'utf8' });
+    assert.deepEqual([r.status, r.stderr], [0, ''], 'xmllint');
+  }
 }
 /** What minidom reads: [name, attributes in order, children], text nodes joined. minidom gives `xmlns=""` as None. */
 const MINIDOM = `
@@ -92,7 +95,10 @@ test('make: each refusal, by name', () => {
   no('a', TypeError, /an element is an object/);
   no([], TypeError, /an element is an object/);
   no({ name: 1 }, TypeError, /its name a string/);
-  no({ name: 'a', attributes: [] }, TypeError, /attributes of <a> are an object/);
+  for (const a of [[], new Map([['v', '1']]), new Date(), Object.create({ v: '1' }), { [Symbol('v')]: '1' }, Object.defineProperty({}, 'v', { value: '1' })]) {
+    no({ name: 'a', attributes: a }, TypeError, /attributes of <a> are a plain object/);
+  }
+  assert.equal(text(make({ name: 'a', attributes: Object.assign(Object.create(null), { v: '1' }) })).slice(39), '<a v="1"/>');
   no({ name: 'a', attributes: { v: 1 } }, TypeError, /attribute v of <a> is a string, not number/);
   no({ name: 'a', children: 'x' }, TypeError, /children of <a> are an array/);
   no({ name: 'a', children: [1] }, TypeError, /an element is an object/);
@@ -129,7 +135,7 @@ const randomTree = (r) => {
   const element = (depth) => {
     const name = pick(names), attributes = {};
     if (r() < 0.1) attributes.xmlns = pick(['', 'urn:d']);
-    if (name.includes(':') || r() < 0.2) attributes[`xmlns:${name.includes(':') ? name[0] : 'p'}`] = pick(['urn:p', 'urn:q', 'http://e.org/é']);
+    if (name.includes(':') || r() < 0.2) attributes[`xmlns:${name.includes(':') ? name[0] : 'p'}`] = pick(['urn:p', 'urn:q', 'http://e.org/%C3%A9']);
     for (let n = (r() * 4) | 0; n > 0; n--) attributes[pick(['v', 'Guid', 'xml:lang', 'w-1', 'ü'])] = str();
     const children = depth > 4 ? [] : Array.from({ length: (r() * 5) | 0 }, () => (r() < 0.4 ? str() : element(depth + 1)));
     return { name, attributes, children };
@@ -159,6 +165,10 @@ test('insert: before a child, after the last, into an empty element and into <a/
   assert.equal(text(insert(crlf, '/0', { name: 'Priority', children: ['High'] }, 1)), '<Markup>\r\n  <Topic Guid="t">\r\n    <Title>T</Title>\r\n    <Priority>High</Priority>\r\n    <Comments/>\r\n    <Viewpoints></Viewpoints>\r\n  </Topic>\r\n  <Comment/>\r\n</Markup>');
   assert.equal(text(insert(crlf, '/0/1', c)), '<Markup>\r\n  <Topic Guid="t">\r\n    <Title>T</Title>\r\n    <Comments><Comment Guid="c">one\r\ntwo</Comment></Comments>\r\n    <Viewpoints></Viewpoints>\r\n  </Topic>\r\n  <Comment/>\r\n</Markup>');
   assert.equal(text(insert(crlf, '/0/2', { name: 'ViewPoint' })), '<Markup>\r\n  <Topic Guid="t">\r\n    <Title>T</Title>\r\n    <Comments/>\r\n    <Viewpoints><ViewPoint/></Viewpoints>\r\n  </Topic>\r\n  <Comment/>\r\n</Markup>');
+  // After the last, the whitespace before the last; before the first, the whitespace before the first.
+  const uneven = encoder.encode('<r>\n <a/>\n    <b/>\n</r>');
+  assert.equal(text(insert(uneven, '', { name: 'c' })), '<r>\n <a/>\n    <b/>\n    <c/>\n</r>');
+  assert.equal(text(insert(uneven, '', { name: 'c' }, 0)), '<r>\n <c/>\n <a/>\n    <b/>\n</r>');
   assert.equal(text(insert(encoder.encode('<a\n/>'), '', { name: 'b' })), '<a\n><b/></a>');
   assert.equal(text(insert(encoder.encode('<a><!-- c --></a>'), '', { name: 'b' })), '<a><b/><!-- c --></a>');
   // Prefixes in scope where it goes; a default namespace too.
@@ -179,6 +189,8 @@ test('insert: each refusal, by name', () => {
   no(() => insert(doc, 'x', { name: 'a' }), RangeError, /no element at "x"/);
   for (const at of [-1, 4, 1.5, NaN, '1']) no(() => insert(doc, '', { name: 'a' }, at), RangeError, /is no position among the 3 child elements of ""/);
   no(() => insert(doc, '/0', { name: 'a' }), RangeError, /"\/0" holds text: an element there would make it mixed content/);
+  // A no-break space is text, not whitespace XML skips.
+  no(() => insert(encoder.encode('<r><t>&#xA0;</t></r>'), '/0', { name: 'a' }), RangeError, /"\/0" holds text/);
   no(() => insert(doc, '', { name: 'a b' }), RangeError, /not a name XML writes/);
   no(() => insert(doc, '', { name: 'a', children: ['\x01'] }), RangeError, /U\+0001/);
   no(() => insert(doc, '', { name: 'a', attributes: { v: 2 } }), TypeError, /is a string, not number/);

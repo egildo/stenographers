@@ -51,10 +51,13 @@ const again = insert(markup, '', { name: 'Comment', attributes: { Guid: 'c1…' 
 ```
 
 - The bytes are UTF-8 with no BOM: the declaration `<?xml version="1.0" encoding="UTF-8"?>`, an LF, and the element
-  on one line, with no final line break. No indentation: whitespace between elements would be data in a mixed
+  on one line but for the line breaks in its text, with no final line break. No indentation: whitespace between elements would be data in a mixed
   element, and a caller that wants it gives it as text. The same data gives the same bytes.
 - Attributes are written in their order, each `name="value"`. A namespace declaration is an attribute like any
-  other, `xmlns` or `xmlns:p`, and a prefix is good where it is declared, on the element or an ancestor.
+  other, `xmlns` or `xmlns:p`, and a prefix is good where it is declared, on the element or an ancestor. A namespace
+  name is not checked to be a URI reference: libxml2 says a namespace error of one that is not, such as `a b`.
+- Names are XML 1.0's of the fifth edition. A name outside the fourth edition's, such as `ʰ` or one past U+FFFF, is
+  written, and readers built on expat, Python's among them, refuse it.
 - Children in their order. Adjacent strings are one text. An element with no children is written `<a/>`, one with
   only `''` is `<a></a>`; both read as the text `''`.
 - Escaped by the writer's rules (**Style**, below), in `"` and with LF as the line ending: an attribute escapes `&`,
@@ -62,11 +65,12 @@ const again = insert(markup, '', { name: 'Comment', attributes: { Guid: 'c1…' 
   written as they are.
 - It is read again by `root` before it is given, and given only when it reads as the data: each name, attribute, namespace
   declaration and child element, and a leaf's text. Mixed content's text, which `root` does not read, is proved by
-  tests (below).
+  tests (below). These comparisons guard the serializer: while it is right no test reaches them.
 
 Refused, each by name:
 
-- a TypeError: an element not an object or its name not a string, attributes not an object, a value not a string,
+- a TypeError: an element not an object or its name not a string, attributes not a plain object (a Map, a Date, an
+  inherited, symbol or hidden key would be lost), a value not a string,
   children not an array, a child neither a string nor an element;
 - a RangeError: a name, of an element or an attribute, that is no QName (empty, two colons, a space, a digit first);
   a value or text holding a lone surrogate, which UTF-8 does not write, or a character XML 1.0 does not allow, said
@@ -85,8 +89,10 @@ The bytes are one insertion, and every other byte is kept:
 - into `<a/>`, which has no content, the one byte `/` is replaced: `<a/>` becomes `<a><b/></a>`. This is the one case
   where a byte of the file goes.
 
-So the line ending and indentation of the file are followed where its children stand one to a line. The element
-is written on one line, an LF in its text as the file's line ending (its first break). Its prefixes are those in
+So the line ending and indentation of the file are followed where its children stand one to a line. An element that
+holds text and child elements takes an insertion too, and the whitespace copied beside it becomes text there:
+`<r>hi  <b/>  there</r>` at 1 becomes `<r>hi  <b/>  <n/>  there</r>`. The element is written on one line but for the
+line breaks in its text, an LF in its text as the file's line ending (its first break). Its prefixes are those in
 scope where it goes, its unprefixed name in the default namespace there. The whole document is read again by
 `root`, and given only when the element reads back where it was put, as the data given.
 
@@ -117,7 +123,7 @@ elements, from 0. A last step `@name` names an attribute by its name as written.
 
 A namespace declaration (`xmlns`, `xmlns:xs`) has no path. `ids:ids` under `xmlns:ids` and `ids` under a default
 namespace are the same `{ ns, local }`. A position is a good name while a session lasts and a poor one across a tool
-that inserts elements; a key of the file's own, or `shifted`, is the next version.
+that inserts elements; a key of the file's own, or `shifted`, is for a later version.
 
 **Values.** Strings only. At an attribute, its value. At a leaf, an element with no child elements and a start and an
 end tag, its text. An element with child elements has no text: mixed content is read without its text, though its
@@ -156,6 +162,8 @@ as the value given.
 - **Add an element by the contract's `write`**, remove an element, add or remove an attribute, or rename an
   element. `insert`, beside the writer, adds an element; nothing removes one.
 - **Indent** a document `make` writes, or the content of an element `insert` gives its first child.
+- **Write a tree some thousands of levels deep.** `make` and `insert` recurse, and meet the engine's stack: a
+  RangeError, `Maximum call stack size exceeded`. A thousand levels are written.
 - **Read a DTD**, or any entity but the five, or any encoding but UTF-8.
 - **Write text in mixed content.** It has no path.
 - **Write text into `<a/>`.** That would rewrite its tag.
@@ -170,7 +178,8 @@ take, `xmlns:xsi` and `xsi:noNamespaceSchemaLocation` among them, in exact bytes
 generator, with names not ASCII, prefixes and default namespaces declared, and attributes and text drawn from what
 XML escapes, mixed content among them, read back by `root`, and, since it shares their author, by readers that do
 not: libxml2's `xmllint --noout` finds no error, and Python's `xml.dom.minidom` (run `-I`) gives every name,
-attribute and text, mixed content's too, as given. Each tool is skipped, said so, where the system has none.
+attribute and text, mixed content's too, as given: names from a pool that expat reads. `xmllint` must say nothing,
+since it says a namespace error and still exits 0. Each tool is skipped, said so, where the system has none.
 
 `insert`: each position and refusal above, in exact bytes, in a file with CRLF and indentation, into `<a/>`, under
 prefixes and a default namespace. In both fixtures, at every position of every element that holds no text; when

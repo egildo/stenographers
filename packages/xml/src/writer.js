@@ -154,7 +154,9 @@ function markup(e, eol) {
   if (!isObject(e) || typeof e.name !== 'string') throw new TypeError('an element is an object { name, attributes, children }, its name a string');
   const { name, attributes = {}, children = [] } = e;
   if (!QNAME.test(name)) throw new RangeError(`${JSON.stringify(name)} is not a name XML writes: a QName`);
-  if (!isObject(attributes)) throw new TypeError(`the attributes of <${name}> are an object, a name to each value`);
+  // A plain object, every key its own, enumerable and a string: a Map, a Date or an inherited key would be dropped unseen.
+  const plain = isObject(attributes) && [Object.prototype, null].includes(Object.getPrototypeOf(attributes)) && Reflect.ownKeys(attributes).length === Object.keys(attributes).length;
+  if (!plain) throw new TypeError(`the attributes of <${name}> are a plain object, a name to each value`);
   if (!Array.isArray(children)) throw new TypeError(`the children of <${name}> are an array of strings and elements`);
   let s = `<${name}`;
   for (const [n, v] of Object.entries(attributes)) {
