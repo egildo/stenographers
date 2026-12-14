@@ -6,7 +6,10 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 // The mdast nodes that are the gaps' bytes, not blocks: nothing in the value stands for them (a comment between blocks is the gap's, as it is the file's, the studio's src/markdown/file.js).
 const GAPS = new Set(['definition', 'footnoteDefinition', 'yaml']);
-const gap = (n) => GAPS.has(n.type) || (n.type === 'html' && /^\s*<!--[\s\S]*?-->\s*$/.test(n.value));
+const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
+// A wrapper's lines: raw HTML that only opens an element, or only closes one (`<main class="x">` … `</main>`, BelType's counters reset on such a wrapper). The blocks between are the file's, and the lines are the gap's, as a comment is: never a block of a run, never written.
+const wrapperLine = (v) => { const m = /^\s*<(\/?)([A-Za-z][\w:-]*)\b[^>]*?(\/?)>\s*$/.exec(v); return !!m && !m[3] && (m[1] === '/' || !VOID.test(m[2])); };
+const gap = (n) => GAPS.has(n.type) || (n.type === 'html' && (/^\s*<!--[\s\S]*?-->\s*$/.test(n.value) || wrapperLine(n.value)));
 
 const plain = (node) => ('value' in node && typeof node.value === 'string' ? node.value : (node.children ?? []).map(plain).join(''));
 /** A heading's step: its plain text, whitespace collapsed, escaped as RFC 6901 escapes a step. */
