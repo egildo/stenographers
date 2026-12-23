@@ -1,8 +1,8 @@
-// The STEP stenographer against the contract (@stenographers/stenography): its host reads every attribute, every list
+// The STEP stenographer against the contract (@stenographers/stenography): its host lists every attribute, every list
 // member and every typed value's inside, with a reference as a Map of one entry, `#` to its number, and leaves out
-// what has no value (a derived attribute, a binary, a complex instance). Its edits write one value of each kind the
-// document holds, and a list of references written whole with one more. The suite's edits are writes: `add` and
-// `remove` are declared and checked for their shape, and tested in writer.test.js.
+// what has no value (a derived attribute, a binary, a complex instance). An instance reads as `add` takes it and is
+// not listed, since it is not written. The edits write one value of each kind the document holds, and two lists
+// whole: references with one more, typed values with the first kept.
 import fs from 'node:fs';
 import path from 'node:path';
 import { run } from '@stenographers/stenography/run';
@@ -23,9 +23,17 @@ const values = (bytes) => {
 };
 
 const read = (bytes) => {
-  let at;
-  try { at = values(bytes); } catch { return undefined; }
-  return { paths: [...at.keys()], at: (p) => at.get(p)?.value };
+  let at, whole;
+  try { at = values(bytes); whole = new Map(instances(bytes).map((i) => [`/#${i.number}`, i])); } catch { return undefined; }
+  const entry = (i) => { const list = i?.attributes?.map((a) => a.value); return !list || list.includes(undefined) ? undefined : new Map([[i.keyword, list]]); };
+  return { paths: [...at.keys()], at: (p) => (at.has(p) ? at.get(p).value : entry(whole.get(p))) };
+};
+
+// The member's meaning: a whole number is one value, given as a number or as a bigint.
+const equal = (a, b) => {
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i]));
+  if (a instanceof Map) return b instanceof Map && a.size === b.size && [...a].every(([k, v]) => b.has(k) && equal(v, b.get(k)));
+  return typeof a === 'bigint' || typeof b === 'bigint' ? a == b : Object.is(a, b);
 };
 
 run({
@@ -33,6 +41,7 @@ run({
   features: ['add', 'remove'],
   corpus: ['native.ifc', 'awkward.ifc'].map((f) => fs.readFileSync(path.join(dir, f))),
   read,
+  equal,
   edits(bytes) {
     const all = [...values(bytes)];
     // The first value of a kind, outside every path already taken, so no two edits are one below the other.
@@ -43,8 +52,10 @@ run({
       return found?.[0];
     };
     const refs = (n) => n.kind === 'list' && n.members.length > 0 && n.members.every((m) => m.kind === 'reference');
+    const typed = (n) => n.kind === 'list' && n.members.length > 1 && n.members.every((m) => m.kind === 'typed');
     const plain = (n) => n.kind === 'list' && n.members.length > 1 && n.members.every((m) => m.kind === 'real');
     return [
+      ((p) => ({ path: p, value: p && [new Map(all).get(p).value[0], new Map([['IFCLABEL', 'è']])] }))(first(typed)),
       { path: first(plain), value: [1.5, -0, 1e-7, 3] },
       { path: first((n) => n.kind === 'real'), value: 2160.1 },
       { path: first((n) => n.kind === 'integer'), value: -7n },
