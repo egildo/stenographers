@@ -1,6 +1,6 @@
 # Stenography
 
-**0.3.0.** The contract a stenographer meets. The reasoning and the prior art behind each
+**0.4.0.** The contract a stenographer meets. The reasoning and the prior art behind each
 rule are in 0km's `proposals/stenography-contract.md`.
 
 A stenographer writes an edited value back over its old bytes, in the author's style, and touches nothing else.

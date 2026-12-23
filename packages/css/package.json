@@ -1,0 +1,32 @@
+{
+  "name": "@stenographers/css",
+  "version": "0.1.0",
+  "description": "Write an edited declaration or rule of a stylesheet back over its old bytes, and touch nothing else.",
+  "type": "module",
+  "exports": {
+    "./writer": "./src/writer.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "postcss": "^8.5.28"
+  },
+  "devDependencies": {
+    "@stenographers/stenography": "0.4.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://codeberg.org/egildo/stenographers.git",
+    "directory": "packages/css"
+  },
+  "author": "Egildo Tagliareni",
+  "license": "MIT",
+  "homepage": "https://codeberg.org/egildo/stenographers",
+  "bugs": "https://codeberg.org/egildo/stenographers/issues"
+}

@@ -1,6 +1,6 @@
 {
   "name": "@stenographers/step",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Write one edited value of a STEP file (ISO 10303-21, the text an IFC file is written in) back over its old bytes, or add or remove one instance whole, and touch nothing else: spelled and placed as IfcOpenShell writes them, so its next save changes no byte. A writer for Provenance, by shape.",
   "type": "module",
   "exports": {
@@ -15,7 +15,7 @@
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@stenographers/stenography": "0.3.0"
+    "@stenographers/stenography": "0.4.0"
   },
   "repository": {
     "type": "git",
