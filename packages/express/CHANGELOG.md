@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — unreleased
+
+- **Breaking: an array with a hole is not a value** and throws a `TypeError`; it was refused.
+- **A bigint as a name is refused** as `edit-unrepresentable`, alone or inside a list or a `Map`. It threw.
+- **A schema with a byte order mark is read**, and every offset counts it. It was refused.
+- **An answer given again takes a third of the time or less.** `subtypes` keeps its two answers, direct and `all`, apart.
+
 ## 0.1.0 — 2026-12-08
 
 - **First version: the schema as data, and a name over its old bytes.** `schema` reads one EXPRESS schema (ISO

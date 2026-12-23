@@ -157,5 +157,5 @@ for its class and every `*` (1,137 of them) at a derived place. One file breaks 
 an IDS test case that writes a twelfth `$` after `IFCSPACE`'s eleven. Files of a schema not there (10 of IFC4X3_ADD2)
 and Git LFS pointers (78) are skipped and counted.
 
-It passes all seven laws of [`@stenographers/stenography`](../stenography/spec.md) 0.3.0 over the fixtures, with no
+It passes all seven laws of [`@stenographers/stenography`](../stenography/spec.md) 0.4.0 over the fixtures, with no
 law known to fail.
