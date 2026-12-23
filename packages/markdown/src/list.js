@@ -1,6 +1,5 @@
 // The list's stenographers (the studio's notes/markdown-plan.md, "The list item, worked through"): a list over its old items, an item over its old blocks. A list pairs its new items with the old (the common head and tail by meaning, the middle in order when the counts match) and writes each pair over the old slice. An item without a partner is written fresh at the marker and content indent of the item above it (the one below when it is first), numbered one past the one above in an ordered list, the items below left as they are; an old item without a partner is gone with its gap. A list turned tight or loose gets a blank line between its items or loses them, and nothing else of the gaps changes. An item's task box is written over the old box's bytes when its state changed.
 import { isBlock, sliceOf, span, start, end, writeNode, writeFresh, readBack } from './write.js';
-import { parseMarkdown } from './parse.js';
 import { domOf, bare } from './html.js';
 
 // Tight or loose, as mdast-util-to-hast decides it: a list is loose when it or any item is spread, an item whose `spread` is unknown when it holds more than one child.
@@ -35,7 +34,7 @@ export function list(el, md, ctx) {
   for (const [i, [li, k]] of pairs.entries()) {
     let w, marker;
     if (k) {
-      w = writeNode(li, { text: sliceOf(ctx, k), column: k.position.start.column - 1, defs: ctx.defs, markdown: ctx.markdown }, ctx);
+      w = i < h || i >= n - t ? sliceOf(ctx, k) : writeNode(li, { text: sliceOf(ctx, k), column: k.position.start.column - 1, defs: ctx.defs, markdown: ctx.markdown }, ctx);
       if (w == null) return null;
       marker = markerOf(k, ctx);
       // The last old item has no gap after it; the one before it has the list's last.

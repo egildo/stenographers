@@ -1,9 +1,9 @@
-// Provenance's Markdown writer (the studio's notes/markdown-plan.md, "Saving through Provenance"): the editing half of a format plug-in, in Provenance's `Writer` shape and by shape only (nothing here imports Provenance). A path is a JSON Pointer over the heading outline: each step a heading's plain text, `~0` `~1` escaping `~` `/` as RFC 6901 does, a repeated sibling heading's step suffixed `@n`, and a heading whose own text ends in `@` and digits suffixed `@1` even when first, so a step's last `@n` is always its ordinal; the empty path is the preamble. A path addresses a section's own run: its heading line and the blocks after it, up to the next heading of any rank, so no two paths share a byte. The value is the run's blocks, each its HTML, the bytes it had at the base and whether it is unchanged (`writeRun`); the writer writes them with the stenographers over the run's bytes in the version it opened, a block finding its old self by those bytes. Only `set`: every edit is a new value for a run, structural ones included (a heading deleted is its run without it, a section deleted its run set to nothing). Bytes are counted here and nowhere else: the writer decodes UTF-8, works in string positions, and answers in byte positions.
+// The contract's writer for Markdown. A path is a JSON Pointer over the heading outline: each step a heading's plain text, escaped as RFC 6901 does, a repeated sibling heading's step suffixed `@n`, and a heading whose own text ends in `@` and digits suffixed `@1` even when first, so a step's last `@n` is always its ordinal; the empty path is the preamble. A path addresses a section's own run: its heading line and the blocks after it, up to the next heading of any rank, so no two paths share a byte. The value is the run's blocks (`writeRun`), which the stenographers write over the run's bytes. Only `set`: a structural edit is a new value for a run too (a heading deleted is its run without it, a section deleted its run set to nothing). Bytes are counted here and nowhere else: the rest works in string positions.
 import { parseMarkdown } from './parse.js';
 import { writeFlow } from './flow.js';
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true });
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 // The mdast nodes that are the gaps' bytes, not blocks: nothing in the value stands for them (a comment between blocks is the gap's, as it is the file's, the studio's src/markdown/file.js).
 const GAPS = new Set(['definition', 'footnoteDefinition', 'yaml']);
 const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
@@ -53,7 +53,8 @@ export function outline(tree, text) {
  * @returns {{ text: string, spans: [number, number][] }} the run's bytes, and each value block's span in them
  */
 export function writeRun(text, run, value, file) {
-  if (!value.length) return { text: '', spans: [] };
+  // A run without blocks is written with none: its comments and its wrapper's lines are nobody's to delete.
+  if (!value.length) return { text: run.blocks.length ? '' : text.slice(run.from, run.to), spans: [] };
   const olds = run.blocks.map((b) => [b.position.start.offset, b.position.end.offset]);
   const bytes = olds.map((span) => text.slice(...span));
   const holder = globalThis.document.createElement('template');
@@ -86,13 +87,27 @@ const sameKind = (el, md) => {
   return KIND[md.type] === el.localName;
 };
 // Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its shared code.
-const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
+const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && [...v].every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
 const pointer = (path) => {
   if (typeof path !== 'string') throw new TypeError(`a path is a string, not ${typeof path}`);
   return path === '' || (path.startsWith('/') && !/~(?![01])/.test(path));
 };
 const refuse = (code, reason) => ({ ok: false, code, reason });
 const wellFormed = (value) => Array.isArray(value) && value.every((b) => Array.isArray(b) && typeof b[0] === 'string' && (b[1] === null || typeof b[1] === 'string') && typeof b[2] === 'boolean' && (b[3] == null || typeof b[3] === 'string') && (b[4] == null || typeof b[4] === 'boolean'));
+
+// Text as a label is looked for in it: as CommonMark folds one, and the prefix a quote puts inside one that runs over a line end taken for white space.
+const fold = (s) => s.replace(/[\s>]+/g, ' ').replace(/\[ /g, '[').toLowerCase().toUpperCase();
+const refer = (s) => s.replace(/[\\<>"&\r\n]/g, (c) => `&#${c.charCodeAt(0)};`);
+/** The file's definitions and footnote definitions, at any depth, the first of each label: the label folded, and one line that says the same wherever the definition stood (a quote's prefix may run through its source). A footnote's line has no body, since its label alone makes a reference one. */
+function definitions(tree) {
+  const lines = new Map();
+  (function walk(n) {
+    const label = n.type === 'definition' ? `[${n.identifier}` : n.type === 'footnoteDefinition' ? `[^${n.identifier}` : null;
+    if (label && !lines.has(label)) lines.set(label, `${label}]:${n.url == null ? '' : ` <${refer(n.url)}>`}${n.title == null ? '' : ` "${refer(n.title)}"`}`);
+    n.children?.forEach(walk);
+  })(tree);
+  return [...lines].map(([label, line]) => [fold(label), line]);
+}
 
 /**
  * @param {{ markdown?: import('./parse.js').Markdown, claims?: (location: string) => boolean }} [options]
@@ -101,12 +116,14 @@ export function markdownWriter({ markdown, claims = (location) => /\.md$/i.test(
   return {
     claims,
     open(bytes) {
-      let text;
-      try { text = decoder.decode(bytes); } catch { return refuse('open-unreadable', 'the file is not UTF-8'); }
+      let whole;
+      try { whole = decoder.decode(bytes); } catch { return refuse('open-unreadable', 'the file is not UTF-8'); }
+      // A byte order mark is no part of the text, and counts its three bytes.
+      const text = whole.replace(/^\uFEFF+/, ''), mark = 3 * (whole.length - text.length);
       const tree = parseMarkdown(text, markdown);
       const { runs, siblings } = outline(tree, text);
-      const defs = tree.children.filter((n) => n.type === 'definition' || n.type === 'footnoteDefinition').map((n) => text.slice(n.position.start.offset, n.position.end.offset)).join('\n\n');
-      const byte = (i) => encoder.encode(text.slice(0, i)).length;
+      const defs = definitions(tree);
+      const byte = (i) => mark + encoder.encode(text.slice(0, i)).length;
       const opened = {
         siblings,
         locate(path) {
@@ -120,7 +137,16 @@ export function markdownWriter({ markdown, claims = (location) => /\.md$/i.test(
           const run = runs.get(path);
           if (!run) return refuse('edit-target-absent', `no section at ${JSON.stringify(path)}`);
           if (!wellFormed(value)) return refuse('edit-unrepresentable', 'the value of a section is its blocks, each [html, its bytes at the base or null, unchanged, its prior bytes or null, whether they stand]');
-          const out = writeRun(text, run, value, { defs, markdown }).text;
+          // Every stenographer parses its piece with the definitions behind it, so only those whose label occurs in the blocks go along; a label the edit itself made is seen in what it wrote, which is then written again.
+          let pool = [...run.blocks.map((b) => text.slice(b.position.start.offset, b.position.end.offset)), value].join('\n');
+          const near = () => { const here = fold(pool); return defs.filter(([label]) => here.includes(label)).map(([, line]) => line).join('\n\n'); };
+          let out, behind = near();
+          for (let last; last !== behind; behind = near()) {
+            const written = writeRun(text, run, value, { defs: last = behind, markdown });
+            out = written.text;
+            pool += written.spans.map((s) => out.slice(...s)).join('\n');
+          }
+          if (!out.isWellFormed()) return refuse('edit-unrepresentable', 'the value holds a lone surrogate, which UTF-8 does not write');
           return { ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(out) } };
         },
         // A list along the path changed length when a step with an ordinal names siblings whose count changed.

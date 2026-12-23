@@ -2,7 +2,6 @@
 //
 // The container's write: `:::name[label]{attributes}` … `:::` over its old bytes. Its first `p` after the title is the label when the directive has one (to-hast renders it as a paragraph flagged `directiveLabel`). The opening line and the closing fence keep their bytes; a label that changed is written inside its brackets; a title that changed is written inside its attribute's quotes, an attribute added or removed alone; the content is a flow (./flow.js) over the old blocks, paired with the new by meaning from both ends inward and in order in the middle when the counts match. A nested directive is one of those blocks, so writeNode routes it back here. The result is read back and refuses unless it means the element; an unclosed directive refuses.
 import { isBlock, span, start, end, inline, readBack } from './write.js';
-import { parseMarkdown } from './parse.js';
 import { domOf, means, bare } from './html.js';
 import { writeFlow } from './flow.js';
 
@@ -23,6 +22,8 @@ export const BUILT_IN = {
 export function directives(tree, bound = {}) {
   const table = { ...BUILT_IN, ...bound };
   (function walk(node) {
+    // A text directive has no element of its own here, so it is a `span`: inline, it stays in its paragraph, where to-hast's default, a `div`, would close it.
+    if (node.type === 'textDirective') node.data = { ...node.data, hName: 'span' };
     if (node.type === 'containerDirective' || node.type === 'leafDirective') {
       const b = Object.hasOwn(table, node.name) ? table[node.name] : null;
       const attributes = { ...node.attributes };

@@ -1,4 +1,5 @@
-// BelType's notations on the plain parse (the studio's notes/markdown-round-3-orchestration.md, agent C): `==mark==` and `=k=mark==` (core's remark-flexible-markers 1.3.5), `~sub~` and `^sup^` (core's remark-supersub 1.0.0), found where core finds them, in text values, and positioned in the bytes through each text node's map from its value to its bytes; and their stenographers, which the inline stenographers of ./write.js ask first.
+// BelType's notations on the plain parse: `==mark==` and `=k=mark==` (core's remark-flexible-markers 1.3.5), `~sub~` and `^sup^` (core's remark-supersub 1.0.0), found where core finds them, in text values, and placed in the bytes through each text node's map from its value to its bytes; and their stenographers, which ./write.js asks first.
+import { decodeString } from 'micromark-util-decode-string';
 import { inline, fresh, span, start, end } from './write.js';
 
 // core's letter table; a key letter gives `flexible-marker flexible-marker-<colour>`, no key `flexible-marker flexible-marker-default`.
@@ -10,26 +11,17 @@ const MARK = /=([a-z]?)=(?![\s=])([\s\S]*?)(?<![\s=])==/g;
 const OPENING = /=([a-z]?)=(?![\s]|=+\s)/;
 const CLOSING = /(?<!\s|\s=|\s==|\s===|\s====)==/;
 
-// A text node's value against its bytes: where each character of the value stands in them (one past the last at the end), or null when they do not align. A byte the value does not hold is passed over: an escape's backslash (the character it escapes standing for itself), an entity's name (every character it decodes to standing at its `&`), a continuation line's prefix.
+// A text node's value against its bytes: where each character of the value stands in them (their length at the end), or null when they do not align. The bytes are read a token at a time, an escape or a character reference standing for what it decodes to, and one the value does not hold (a continuation line's prefix) is passed over.
+const TOKEN = /\\[!-/:-@[-`{-~]|&(?:#\d{1,7}|#x[\da-f]{1,6}|[\da-z]{1,31});|[^]/gi;
 function align(raw, value) {
+  // Bytes that are the value hold nothing to decode: an address keeps a backslash and an ampersand as they are.
+  if (raw === value) return Array.from({ length: raw.length + 1 }, (_, i) => i);
   const map = [];
-  let r = 0;
-  for (let v = 0; v < value.length; v++) {
-    for (;;) {
-      if (r >= raw.length) return null;
-      if (raw[r] === '\\' && raw[r + 1] === value[v] && /[!-/:-@[-`{-~]/.test(value[v])) { map.push(r); r += 2; break; }
-      if (raw[r] === value[v]) { map.push(r++); break; }
-      const e = raw[r] === '&' && /^&(?:#\d+|#x[\da-f]+|\w+);/i.exec(raw.slice(r));
-      if (e) {
-        const t = document.createElement('textarea');
-        t.innerHTML = e[0];
-        if (value.startsWith(t.value, v)) { for (let i = 0; i < t.value.length; i++) map.push(r); v += t.value.length - 1; r += e[0].length; break; }
-      }
-      r++;
-    }
+  for (const { 0: token, index } of raw.matchAll(TOKEN)) {
+    const s = decodeString(token);
+    if (value.startsWith(s, map.length)) for (let k = 0; k < s.length; k++) map.push(s === token ? index + k : index);
   }
-  map.push(r);
-  return map;
+  return map.length === value.length ? [...map, raw.length] : null;
 }
 
 // Visits every parent's children in order; `f(parent, i)` answers whether it replaced child `i`, which is then looked at again.
@@ -45,13 +37,14 @@ function walk(parent, f) {
  * @param {object} tree the plain parse's mdast
  * @param {string} text the text it was parsed from
  * @param {import('./parse.js').Markdown} markdown `mark: false` and `supersub: false` switch them off
+ * @param {((tree: object) => void) | false} findLinks mdast-util-gfm-autolink-literal's transform, when addresses are links
  */
-export function dialect(tree, text, markdown) {
+export function dialect(tree, text, markdown, findLinks) {
   const lines = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines.push(i + 1);
   const maps = new Map();
-  const mapOf = (t) => { if (!maps.has(t)) maps.set(t, t.type === 'text' && t.position ? align(text.slice(t.position.start.offset, t.position.end.offset), t.value) : null); return maps.get(t); };
-  const ok = (t) => mapOf(t) != null;
+  const mapOf = (t) => { if (!maps.has(t)) maps.set(t, align(text.slice(t.position.start.offset, t.position.end.offset), t.value)); return maps.get(t); };
+  const ok = (t) => t.type === 'text' && /[=^~]/.test(t.value) && mapOf(t) != null;
   // The point `k` characters into a text node's value, in the text.
   const point = (t, k) => {
     const offset = t.position.start.offset + mapOf(t)[k];
@@ -77,6 +70,22 @@ export function dialect(tree, text, markdown) {
     parent.children.splice(i, 1, ...out.filter(Boolean));
     return true;
   };
+  // The addresses the tokenizer passes over (after a quotation mark, in brackets) are found in text values, each text given to the transform alone and what it makes placed in it. An address found so is not looked into for marks.
+  if (findLinks) (function find(parent) {
+    parent.children = parent.children.flatMap((t) => {
+      if (t.type !== 'text') { if (t.children && !/^link/.test(t.type)) find(t); return t; }
+      const found = { type: 'root', children: [{ type: 'text', value: t.value }] };
+      findLinks(found);
+      if (found.children[0].value === t.value || !mapOf(t)) return t;
+      let at = 0;
+      return found.children.map((c) => {
+        const here = piece(t, at, at += (c.value ?? c.children[0].value).length);
+        if (c.type !== 'link') return here;
+        maps.set(here, null);
+        return { ...c, children: [here], position: here.position };
+      });
+    });
+  })(tree);
   if (markdown.mark !== false) {
     walk(tree, (parent, i) => {
       const t = parent.children[i];

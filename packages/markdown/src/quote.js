@@ -1,7 +1,7 @@
 // The blockquote (the studio's notes/markdown-round-3-orchestration.md, round 3b): a quote over its old bytes, which ./write.js's `block` asks for a `blockquote` over a blockquote. Each line's `> ` prefix is taken off (remembering it exactly; a lazy line has none) and the body parsed alone, the file's definitions after it, so the blocks are written the way a document's are: the new blocks are paired with the old by meaning (the common head and tail, the middle in order when the counts match), a pair is written over its old slice by `writeNode`, a block without a partner is written fresh, an old one without a partner goes with its gap, and the gaps are the body's. The prefixes go back line by line while the line count is unchanged; once it changed every line takes the first line's prefix (a blank one the prefix trimmed). The result is read back and must mean the element, whitespace between its blocks aside, or the quote refuses. A body holding a definition refuses (to-hast has no element for it to pair).
-import { sliceOf, span, start, end, writeNode, writeFresh, isBlock, readBack } from './write.js';
+import { sliceOf, span, start, end, writeNode, writeFresh, readBack } from './write.js';
 import { parseMarkdown } from './parse.js';
-import { domOf, means, bare } from './html.js';
+import { means, bare } from './html.js';
 
 /**
  * A blockquote's bytes over its old slice, or null (the lane change).
@@ -17,9 +17,7 @@ export function quote(el, md, ctx) {
   const lines = sliceOf(ctx, md).split('\n');
   const prefixes = lines.map((l) => /^ {0,3}> ?/.exec(l)?.[0] ?? '');
   const body = lines.map((l, i) => l.slice(prefixes[i].length)).join('\n');
-  const tree = parseMarkdown(ctx.defs ? `${body}\n\n${ctx.defs}` : body, ctx.markdown);
-  // The file's definitions, appended after the body, are not the quote's blocks.
-  const old = tree.children.filter((k) => start(k) < body.length);
+  const old = parseMarkdown(body, ctx.markdown, ctx.defs).children;
   if (!old.length || old.some((k) => k.type === 'definition' || k.type === 'footnoteDefinition')) return null;
   const b = { src: body };
   const n = kids.length, m = old.length;
@@ -35,7 +33,7 @@ export function quote(el, md, ctx) {
     let w;
     if (k) {
       // A block its old one's stenographer cannot write (it changed kind: a paragraph made a heading) is written fresh, Markdown where it can be, raw HTML where not.
-      w = writeNode(c, { text: sliceOf(b, k), column: 0, defs: ctx.defs, markdown: ctx.markdown }, ctx) ?? writeFresh(c, ctx);
+      w = i < h || i >= n - t ? sliceOf(b, k) : writeNode(c, { text: sliceOf(b, k), column: 0, defs: ctx.defs, markdown: ctx.markdown }, ctx) ?? writeFresh(c, ctx);
       gap = gaps[old.indexOf(k)] ?? gaps.at(-1) ?? '\n\n';
     } else w = writeFresh(c, ctx);
     out += w + (i + 1 < n ? gap : '');

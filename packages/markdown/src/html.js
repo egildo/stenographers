@@ -1,5 +1,5 @@
 // What a piece of Markdown means in HTML: mdast-util-to-hast's translation (the one remark-rehype makes in BelType's belt), written as markup and parsed by the browser, so raw HTML split across several mdast nodes (`<span>`, text, `</span>`) becomes the one element it is.
-import { toHast } from 'mdast-util-to-hast';
+import { toHast, defaultHandlers } from 'mdast-util-to-hast';
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const escText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -28,14 +28,12 @@ function containerDirective(state, node) {
   return state.applyData(node, el);
 }
 
-/** The hast of an mdast tree. A text directive has no HTML of its own here (BelType's directive handlers give it one; the plan's round 3), so it is a `span`: inline, it stays in its paragraph, where to-hast's default would make it a `div` the browser closes the paragraph for. */
-export function hastOf(mdast) {
-  (function inline(node) {
-    if (node.type === 'textDirective') node.data = { ...node.data, hName: node.data?.hName ?? 'span' };
-    node.children?.forEach(inline);
-  })(mdast);
-  return toHast(mdast, { allowDangerousHtml: true, handlers: { containerDirective } });
-}
+// A reference that carries its target (./parse.js) is drawn as the link or the image it is, one of another parse from the definitions beside it.
+const drawn = (own, found) => (state, node) => (node.url == null ? found : own)(state, node);
+const handlers = { containerDirective, linkReference: drawn(defaultHandlers.link, defaultHandlers.linkReference), imageReference: drawn(defaultHandlers.image, defaultHandlers.imageReference) };
+
+/** The hast of an mdast tree. */
+export const hastOf = (mdast) => toHast(mdast, { allowDangerousHtml: true, handlers });
 
 /** The DOM nodes an mdast node stands for in HTML. */
 export function domOf(mdast) {

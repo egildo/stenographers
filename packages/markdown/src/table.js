@@ -1,6 +1,5 @@
 // The table (the studio's notes/markdown-round-3-orchestration.md, round 3b): a GFM table over its old bytes, which ./write.js's `block` asks for a `table` over a table. The header row and the divider row are kept, as is the column count and every alignment (a change of either refuses, for the lane change). The body rows pair with the old by meaning from both ends inward, as a list's items do (the middle in order when the counts match); a paired row keeps the bytes of every cell that did not change and writes the cells that did over their old width (the author's padding is kept where the new content fits, otherwise the cell is `one space, content, one space` and the row is left ragged), an inserted row copies the row beside it (its pipes, its padding), a deleted row goes with its line. A cell holding a block or a line break refuses. The result is read back as a whole and must mean the element. Whitespace between the table's elements is ignored everywhere, as an editor's serializer need not write what mdast-util-to-hast does.
 import { isBlock, span, start, end, sliceOf, inline, fresh, readBack } from './write.js';
-import { parseMarkdown } from './parse.js';
 import { domOf, bare } from './html.js';
 
 const rowsOf = (table) => [...table.querySelectorAll('tr')];
@@ -55,7 +54,7 @@ export function table(el, md, ctx) {
     for (const [i, c] of cellsOf(tr).entries()) if (i >= cols || (c.getAttribute('align') ?? null) !== (md.align[i] ?? null)) return null;
   }
   const n = rows.length - 1, m = old.length - 1;
-  const same = (a, b) => !ctx.force && bare(rows[a]).isEqualNode(bare(oldRows[b]));
+  const same = (a, b) => !ctx.force && rows[a].isEqualNode(oldRows[b]);
   let h = 1;
   while (h <= n && h <= m && same(h, h)) h++;
   let t = 0;
@@ -69,7 +68,8 @@ export function table(el, md, ctx) {
   for (const [i, [tr, k]] of pairs.entries()) {
     const cells = cellsOf(tr);
     let bytes;
-    if (k) {
+    if (i && (i < h || i > n - t)) bytes = sliceOf(ctx, k);
+    else if (k) {
       // A row longer than the columns has cells to-hast leaves out; they keep their bytes.
       const oldCells = cellsOf(oldRows[old.indexOf(k)]);
       if (cells.length !== oldCells.length) return null;
@@ -78,7 +78,7 @@ export function table(el, md, ctx) {
       for (const [j, { lead, seg, trail }] of cut.entries()) {
         const c = cells[j];
         let s = seg;
-        if (c && (ctx.force || !bare(c).isEqualNode(bare(oldCells[j])))) {
+        if (c && (ctx.force || !c.isEqualNode(oldCells[j]))) {
           const content = cellBytes(c, k.children[j], ctx);
           if (content == null) return null;
           s = fit(seg, content, j === cut.length - 1 && !trail);

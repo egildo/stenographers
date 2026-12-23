@@ -2,7 +2,7 @@
 import { parseMarkdown } from './parse.js';
 import { domOf, means, bare } from './html.js';
 import { list, item } from './list.js';
-import { figure } from './figure.js';
+import { figure, escAlt } from './figure.js';
 import { table } from './table.js';
 import { quote } from './quote.js';
 import { directive } from './directive.js';
@@ -33,8 +33,7 @@ export function writeNode(el, old, opts) {
 let plain = false;
 function attempt(el, old, { force = false } = {}) {
   const { body, prefixes } = dedent(old.text, old.column);
-  const tree = parseMarkdown(old.defs ? `${body}\n\n${old.defs}` : body, old.markdown);
-  let md = tree.children[0];
+  let md = parseMarkdown(body, old.markdown, old.defs).children[0];
   if (el.localName === 'li') md = md?.type === 'list' ? md.children[0] : null;
   if (!md || start(md) !== 0) return null;
   el = el.cloneNode(true);
@@ -98,11 +97,10 @@ function block(el, md, ctx) {
   return means(el, md) ? sliceOf(ctx, md) : null;
 }
 
-/** Bytes read back: the first block they parse as, and the element it means with the file's definitions beside it, so a reference means its target (definitions draw nothing themselves). Every stenographer that reads its bytes back reads them here. */
+/** Bytes read back: the first block they parse as in the file, and the element it means. Every stenographer that reads its bytes back reads them here. */
 export function readBack(out, ctx) {
-  const tree = parseMarkdown(ctx.defs ? `${out}\n\n${ctx.defs}` : out, ctx.markdown);
-  const md = tree.children[0];
-  return { md, dom: md && domOf({ type: 'root', children: [md, ...tree.children.filter((d) => d.type === 'definition')] }).find((d) => d.nodeType === 1) };
+  const md = parseMarkdown(out, ctx.markdown, ctx.defs).children[0];
+  return { md, dom: md && domOf(md).find((d) => d.nodeType === 1) };
 }
 
 // A textblock's bytes are read back before they are given. Bytes that do not mean the node are written once more with every colon of the touched text escaped (the plain parse reads `:name` as a directive unless a colon follows it, so escaping one colon can make the name before it one), and refused after that.
@@ -160,14 +158,9 @@ function code(el, md, ctx) {
 
 // ---- inline content ----
 
-// A reference (`[text][label]`, `![alt][label]`) means its definition's target, which stands elsewhere in the file: it is read with the file's definitions beside it.
-const isRef = (o) => !plain && (o.type === 'linkReference' || o.type === 'imageReference');
-function resolved(o, ctx) {
-  ctx.definitions ??= ctx.defs ? parseMarkdown(ctx.defs, ctx.markdown).children.filter((d) => d.type === 'definition') : [];
-  return domOf({ type: 'root', children: [{ type: 'paragraph', children: [o] }, ...ctx.definitions] }).find((n) => n.localName === 'p')?.firstChild;
-}
-const meansHere = (n, o, ctx) => (isRef(o) ? !!resolved(o, ctx)?.isEqualNode(n) : means(n, o));
-const same = (n, o, ctx) => !ctx.force && meansHere(n, o, ctx);
+// Written plainly, a reference (`[text][label]`, `![alt][label]`) is written inline.
+const inlined = (o) => plain && (o.type === 'linkReference' || o.type === 'imageReference');
+const same = (n, o, ctx) => !ctx.force && !inlined(o) && means(n, o);
 
 /** The bytes of new inline content over the old: the nodes that still mean what they meant keep their bytes, the rest are paired with the old in order and written in their style, or written fresh. */
 export function inline(nodes, kids, ctx) {
@@ -187,6 +180,7 @@ export function inline(nodes, kids, ctx) {
 const WRAPS = { em: 'emphasis', strong: 'strong', del: 'delete' };
 
 function pair(n, o, ctx) {
+  if (inlined(o)) return fresh(n);
   const notation = pairDialect(n, o, ctx);
   if (notation !== undefined) return notation;
   if (n.nodeType === 3) return o.type === 'text' ? text(n.data, o, ctx) : fresh(n);
@@ -200,9 +194,9 @@ function pair(n, o, ctx) {
   const wraps = (WRAPS[tag] === o.type || (tag === 'a' && (o.type === 'link' || o.type === 'linkReference'))) && o.children?.length;
   if (wraps) {
     const close = span(ctx, end(o.children.at(-1)), end(o));
-    // A reference with no label of its own (`[text]`, `[text][]`) is labelled by its text: with other bytes it would name another definition, so it is written inline.
-    if (isRef(o) && o.referenceType !== 'full' && inline([...n.childNodes], o.children, ctx) !== span(ctx, start(o.children[0]), end(o.children.at(-1)))) return fresh(n);
-    if (tag === 'a' && !sameTarget(n, o, ctx)) {
+    // A reference with no label of its own (`[text]`, `[text][]`) and an address name their target by their text: with other bytes it would be another, so they are written inline.
+    if (tag === 'a' && (o.type === 'link' ? sliceOf(ctx, o)[0] !== '[' : o.referenceType !== 'full') && inline([...n.childNodes], o.children, ctx) !== span(ctx, start(o.children[0]), end(o.children.at(-1)))) return fresh(n);
+    if (tag === 'a' && !sameTarget(n, o)) {
       if (o.type !== 'link' || sliceOf(ctx, o)[0] !== '[') return fresh(n);
       return `${span(ctx, start(o), start(o.children[0]))}${inline([...n.childNodes], o.children, ctx)}](${target(n)})`;
     }
@@ -212,12 +206,15 @@ function pair(n, o, ctx) {
   if (tag === 'br' && o.type === 'break') return sliceOf(ctx, o);
   // A footnote reference's text is its number, which the document counts: anything else typed into it is not Markdown's to say.
   if (tag === 'sup' && o.type === 'footnoteReference') return sameTarget(n.querySelector('a') ?? n, o) && /^\d+$/.test(n.textContent) ? sliceOf(ctx, o) : fresh(n);
-  return meansHere(n, o, ctx) ? sliceOf(ctx, o) : fresh(n);
+  // An image's brackets hold its alternative text, and a label of its own stands after them.
+  const alt = tag === 'img' && o.referenceType === 'full' ? n.getAttribute('alt') : null;
+  if (alt != null && means(n, { ...o, alt })) return `![${escAlt(alt)}]${/\[(?:\\[^]|[^\\[\]])*\]$/.exec(sliceOf(ctx, o))[0]}`;
+  return means(n, o) ? sliceOf(ctx, o) : fresh(n);
 }
 
-// A link's (or a footnote reference's) target as the HTML says it, against what the old node meant: the reference resolved through the definitions.
-function sameTarget(a, o, ctx) {
-  const dom = isRef(o) ? resolved({ ...o, children: [] }, ctx) : domOf(o.children ? { ...o, children: [] } : o)[0];
+// A link's (or a footnote reference's) target as the HTML says it, against what the old node meant.
+function sameTarget(a, o) {
+  const dom = domOf(o.children ? { ...o, children: [] } : o)[0];
   const was = dom?.localName === 'a' ? dom : dom?.querySelector?.('a');
   return !!was && a.getAttribute('href') === was.getAttribute('href') && a.getAttribute('title') === was.getAttribute('title');
 }
@@ -268,7 +265,7 @@ export function writeFresh(el, { defs, markdown } = {}) {
       marks = m;
       const out = tag === 'p' ? inner() : /^h[1-6]$/.test(tag) ? `${'#'.repeat(Number(tag[1]))} ${inner()}` : null;
       if (!out) break;
-      const md = parseMarkdown(defs ? `${out}\n\n${defs}` : out, markdown).children[0];
+      const md = parseMarkdown(out, markdown, defs).children[0];
       if (md && means(el, md)) return out;
     }
   } finally { marks = kept; }
