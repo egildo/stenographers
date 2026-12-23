@@ -1,0 +1,46 @@
+{
+  "@context": [
+    "https://schema.org/",
+    {
+      "beltype": "urn:beltype:",
+      "csvw": "http://www.w3.org/ns/csvw#",
+      "Bind": "beltype:Bind",
+      "ref": {
+        "@id": "beltype:ref",
+        "@type": "@id"
+      },
+      "property": "beltype:property",
+      "calculate": "beltype:calculate",
+      "readonly": "beltype:readonly"
+    }
+  ],
+  "@graph": [
+    {
+      "@id": "#doc",
+      "@type": "CreativeWork",
+      "cliente": "Paola Esempio",
+      "fattura": "2026/0000123",
+      "periodo": "01/08/2026 – 30/09/2026",
+      "importo": "130,72 €",
+      "scadenza": "24/10/2026",
+      "letture": {
+        "@type": "csvw:Table",
+        "csvw:url": "letture.csv"
+      },
+      "giorni": 61,
+      "consumo": "404,3"
+    },
+    {
+      "@type": "Bind",
+      "ref": "#doc",
+      "property": "giorni",
+      "calculate": "count(?letture?*)"
+    },
+    {
+      "@type": "Bind",
+      "ref": "#doc",
+      "property": "consumo",
+      "calculate": "translate(string(round(sum(?letture?*?totale), 1)), '.', ',')"
+    }
+  ]
+}
