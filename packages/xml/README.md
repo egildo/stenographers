@@ -20,12 +20,13 @@ npm install @stenographers/xml
 One entry, `@stenographers/xml/writer`. It imports nothing, so a page maps one file.
 
 - `xmlWriter({ claims })`: Provenance's XML writer, by shape (`claims`, `open` giving `locate` and `write`). No
-  features. `claims` answers for `.xml` and `.ids` unless given.
+  features. `claims` answers for `.xml` and `.ids` unless given. An SVG is XML, and this member writes it with a
+  `claims` for `.svg`: `xmlWriter({ claims: (location) => /\.svg$/i.test(location) })`.
 - `make(element)`: a new document, a Uint8Array, from plain data (below).
-- `insert(bytes, path, element, at)`: the document with a new element put in, a Uint8Array, every other byte kept
-  (below).
+- `insert(bytes, path, element, at)`: the document with a new element, or a list of them, put in, a Uint8Array, every
+  other byte kept (below).
 - `root(bytes)`: the root element, each element with its name, its namespace and local name, its path, its span, its
-  attributes (each with its value, path and span), the prefixes in scope, its child elements, its content's span and
+  attributes (each with its value, path and span), the prefixes in scope (`scope.get(prefix)`), its child elements, its content's span and
   a leaf's text: the reading the writer itself uses, so a caller pairs its model with the same bytes and needs no
   second parser. It throws a SyntaxError on bytes it does not read.
 
@@ -63,7 +64,7 @@ const again = insert(markup, '', { name: 'Comment', attributes: { Guid: 'c1…' 
 - Escaped by the writer's rules (**Style**, below), in `"` and with LF as the line ending: an attribute escapes `&`,
   `<`, `"`, a tab, LF and CR (`&#9;` `&#10;` `&#13;`); text escapes `&`, `<`, `]]>` and CR (`&#13;`). `>` and `'` are
   written as they are.
-- It is read again by `root` before it is given, and given only when it reads as the data: each name, attribute, namespace
+- The element is read again before it is given, and given only when it reads as the data: each name, attribute, namespace
   declaration and child element, and a leaf's text. Mixed content's text, which `root` does not read, is proved by
   tests (below). These comparisons guard the serializer: while it is right no test reaches them.
 
@@ -93,8 +94,9 @@ So the line ending and indentation of the file are followed where its children s
 holds text and child elements takes an insertion too, and the whitespace copied beside it becomes text there:
 `<r>hi  <b/>  there</r>` at 1 becomes `<r>hi  <b/>  <n/>  there</r>`. The element is written on one line but for the
 line breaks in its text, an LF in its text as the file's line ending (its first break). Its prefixes are those in
-scope where it goes, its unprefixed name in the default namespace there. The whole document is read again by
-`root`, and given only when the element reads back where it was put, as the data given.
+scope where it goes, its unprefixed name in the default namespace there. It is read again in that scope, and the
+document is given only when it reads as the data given. A list of elements gives the bytes its elements would, put in
+one after the other; an empty list changes nothing.
 
 Refused, each by name: a SyntaxError for bytes `root` does not read, in its words; a TypeError for bytes not a
 Uint8Array, a path not a string, and as `make`; a RangeError as `make`, and for a path to no element (an attribute's
@@ -106,8 +108,8 @@ document is not an edit of an old one, and an element is not a value: `make` and
 bytes, and `@stenographers/stenography` is left as it is.
 
 **The file.** XML 1.0 in UTF-8, with or without a BOM, with namespaces. The declaration, when there is one, says
-version 1.0 and UTF-8 or no encoding, then standalone or not, in that order. A DOCTYPE with no internal subset, once
-and before the root, comments and processing instructions are read past and kept. CDATA is read as text. Names are
+version 1.0 and UTF-8 or no encoding, then standalone or not, in that order. A DOCTYPE, a name and then `SYSTEM` or
+`PUBLIC` with its literals or neither, with no internal subset, once and before the root, comments and processing instructions are read past and kept. CDATA is read as text. Names are
 checked against XML's name characters, as QNames: one colon at most. The five predefined entities and character references are read. Offsets
 are byte offsets into the bytes as opened, a BOM counted.
 
@@ -145,17 +147,18 @@ old bytes: an author's `&#233;`, a CDATA section, a comment in a leaf stay.
 
 **Refusals.** The shared codes, none of its own. At `open`, `open-unreadable`, with a reason that names the cause:
 bytes that are not UTF-8, a declaration not well-formed or declaring another encoding or version, a DOCTYPE with an
-internal subset, after the root, twice or with no name, an entity other than the five, a bare `&`, a `<` in an
+internal subset, not well-formed, after the root or twice, an entity other than the five, a bare `&`, a `<` in an
 attribute, a character XML 1.0 forbids, raw or as a reference, `]]>` in text, `--` in a comment, a PI with no target
 or the target `XML`, a name that is no QName, a tag not closed or closing the wrong element, no root or a second one,
 text outside the root, an attribute twice, as written or under two prefixes, an undeclared prefix, a declaration
-Namespaces in XML 1.0 forbids (`xmlns:p=""`, `xml` bound elsewhere, `xmlns:xmlns`), a comment, PI or CDATA left
+Namespaces in XML 1.0 forbids (`xmlns:p=""`, `xml` bound elsewhere, `xmlns:xmlns`), more than 256 elements that
+declare a namespace each inside the other, a comment, PI or CDATA left
 open. A position past the
 end, an attribute not there, a step below an attribute and a namespace declaration are `edit-target-absent`. A value
 that is not a string, an element with child elements, text into `<a/>`, a changed value in a leaf that holds a
 comment, CDATA or a PI, and a character XML 1.0 does not allow are `edit-unrepresentable`. Every write is read again
-with the member's own reader, the whole file, before it is answered, and is `edit-read-back` when it would not read
-as the value given.
+with the member's own reader before it is answered, in one tag between the delimiters that stand around the old value,
+and is `edit-read-back` when it would not read as the value given, or when the old value is not found there.
 
 ## What it does not do
 
@@ -168,8 +171,6 @@ as the value given.
 - **Write text in mixed content.** It has no path.
 - **Write text into `<a/>`.** That would rewrite its tag.
 - **Keep CDATA as CDATA** when its value changes; such a leaf is refused.
-- **Write fast in a large file.** Every write reads the whole file again: about 0.4 s a write in a 5 MB file. An IDS
-  file is far smaller.
 
 ## Proved by
 
@@ -195,5 +196,5 @@ write and XML allows (a BOM, CRLF, tabs, the `ids:` prefix, `xmlns=""`, single q
 a PI, mixed content, `<a/>` and `<a></a>`). When buildingSMART's IDS repository lies beside this one as
 `ids-official` (or `IDS_OFFICIAL` names its test cases), its files are read where they lie, never copied: in its 334
 test cases a write of every value there answers its bytes, and every edit undone gives the file again. It passes all
-seven laws of [`@stenographers/stenography`](../stenography/spec.md) 0.3.0 over the fixtures, and over those test
+seven laws of [`@stenographers/stenography`](../stenography/spec.md) 0.4.0 over the fixtures, and over those test
 cases and the 12 examples beside them, with no law known to fail.

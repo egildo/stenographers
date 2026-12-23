@@ -178,6 +178,23 @@ test('insert: before a child, after the last, into an empty element and into <a/
   for (const out of [insert(crlf, '', c), insert(crlf, '/0/1', c), insert(encoder.encode('<a\n/>'), '', { name: 'b' })]) assert.ok(out instanceof Uint8Array);
 });
 
+test('insert: a list is its elements one after the other, each with the white space a single one takes; an empty one changes nothing', () => {
+  const doc = encoder.encode('<r>\r\n  <a/>\r\n  <b>\r\n  </b>\r\n</r>');
+  const list = [{ name: 'x', attributes: { v: '1' } }, { name: 'y', children: ['é\n😀'] }, { name: 'z' }];
+  assert.equal(text(insert(doc, '', list, 1)), '<r>\r\n  <a/>\r\n  <x v="1"/>\r\n  <y>é\r\n😀</y>\r\n  <z/>\r\n  <b>\r\n  </b>\r\n</r>');
+  assert.equal(text(insert(doc, '', list)), '<r>\r\n  <a/>\r\n  <b>\r\n  </b>\r\n  <x v="1"/>\r\n  <y>é\r\n😀</y>\r\n  <z/>\r\n</r>');
+  assert.equal(text(insert(doc, '/0', list)), '<r>\r\n  <a><x v="1"/><y>é\r\n😀</y><z/></a>\r\n  <b>\r\n  </b>\r\n</r>');
+  for (const [p, at] of [['', 0], ['', 1], ['', 2], ['/0', 0], ['/1', 0]]) {
+    assert.deepEqual(insert(doc, p, list, at), list.reduce((b, e, i) => insert(b, p, e, at + i), doc), `${p} ${at}`);
+    const none = insert(doc, p, [], at);
+    assert.deepEqual(none, doc);
+    assert.notEqual(none.buffer, doc.buffer);
+  }
+  // Two prefixes for one name, two scopes: each element is read where it goes.
+  const ns = encoder.encode('<r xmlns:p="u"><s xmlns:p="v"/></r>');
+  assert.deepEqual(root(insert(ns, '/0', [{ name: 'p:a' }, { name: 'p:b', attributes: { 'xmlns:p': 'w' } }])).children[0].children.map((e) => e.ns), ['v', 'w']);
+});
+
 test('insert: each refusal, by name', () => {
   const doc = encoder.encode('<r a="1"><t>text</t><e/><w> </w></r>');
   const no = (f, type, message) => assert.throws(f, (x) => x.constructor === type && message.test(x.message));
@@ -194,6 +211,9 @@ test('insert: each refusal, by name', () => {
   no(() => insert(doc, '', { name: 'a b' }), RangeError, /not a name XML writes/);
   no(() => insert(doc, '', { name: 'a', children: ['\x01'] }), RangeError, /U\+0001/);
   no(() => insert(doc, '', { name: 'a', attributes: { v: 2 } }), TypeError, /is a string, not number/);
+  for (const list of [[null], [{ name: 'a' }, 'text'], [[{ name: 'a' }]], [, { name: 'a' }]]) no(() => insert(doc, '', list), TypeError, /an element is an object/);
+  no(() => insert(doc, '', [{ name: 'a' }, { name: 'p:a' }]), RangeError, /it would not read: the prefix of <p:a> is not declared/);
+  no(() => insert(doc, '/0', []), RangeError, /"\/0" holds text/);
   no(() => insert(doc, '', { name: 'p:a' }), RangeError, /it would not read: the prefix of <p:a> is not declared/);
   no(() => insert(doc, '', { name: 'a', attributes: { 'xmlns:p': '' } }), RangeError, /forbids/);
   assert.equal(text(insert(doc, '/2', { name: 'a' })), '<r a="1"><t>text</t><e/><w><a/> </w></r>');

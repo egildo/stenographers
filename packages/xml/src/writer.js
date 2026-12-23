@@ -1,22 +1,35 @@
-// Provenance's XML writer, by shape (nothing here imports Provenance). The file is UTF-8 XML 1.0 with namespaces, a BOM allowed: the subset an IDS file (buildingSMART's Information Delivery Specification) is written in. A path is a JSON Pointer over the element tree: each step is a child element's position among its parent's child elements, from 0, and a last step `@name` names an attribute by its name as written (`/1/0/@xsi:schemaLocation`); `""` is the root element. The value at an attribute is its value; at a leaf, an element with no child elements and a start and an end tag, its text. A write is a splice of the bytes inside the attribute's quotes or between the leaf's tags, escaped in the author's quote and line ending. Bytes are counted here and nowhere else.
-// Beside it, two plain functions: `make`, a new document from plain data, and `insert`, an element put into a document by one insertion of bytes.
+// Provenance's XML writer, by shape (nothing here imports Provenance), over UTF-8 XML 1.0 with namespaces, a BOM allowed: what an IDS file is written in. A path is a JSON Pointer over the element tree: a step is a child element's position among its parent's child elements, from 0, and a last step `@name` names an attribute as written; `""` is the root element. A write replaces the bytes inside an attribute's quotes or between a leaf's tags.
+// Beside it `root`, the reading; `make`, a new document from plain data; and `insert`, elements put into one. The three that write spell the data, read that piece alone as it will be read in its place, and splice.
 // ponytail: UTF-8 only, no DTD, only the five predefined entities.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // the BOM stays in the text and counts its 3 bytes
 // XML 1.0's Char, negated: what no file may hold.
 const NOT_CHAR = /[^\t\n\r\x20-퟿-�\u{10000}-\u{10FFFF}]/u;
-// One token: a comment, a PI, CDATA, a DOCTYPE with no internal subset, an end tag, a start tag (quoted values keep a `>` inside them from closing it), text.
-const TOKEN = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<!DOCTYPE[^[>]*>|<\/([^ \t\r\n>]+)[ \t\r\n]*>|<([^ \t\r\n/>!?="'<&]+)((?:[ \t\r\n]+[^ \t\r\n=/>"'<&]+[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*'))*)[ \t\r\n]*(\/?)>|[^<]+/y;
+// One token: a comment, a PI, CDATA, a DOCTYPE with no internal subset, an end tag, a start tag (quoted literals and values keep a `>` inside them from closing it), text.
+const TOKEN = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<!DOCTYPE[ \t\r\n]+([^ \t\r\n>["']+)(?:[ \t\r\n]+(?:SYSTEM|PUBLIC[ \t\r\n]+(?:"[-\w \r\n'()+,./:=?;!*#@$%]*"|'[-\w \r\n()+,./:=?;!*#@$%]*'))[ \t\r\n]+(?:"[^"]*"|'[^']*'))?[ \t\r\n]*>|<\/([^ \t\r\n>]+)[ \t\r\n]*>|<([^ \t\r\n/>!?="'<&]+)((?:[ \t\r\n]+[^ \t\r\n=/>"'<&]+[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*'))*)[ \t\r\n]*(\/?)>|[^<]+/y;
 // XML's name characters, as a QName of Namespaces in XML 1.0: one colon at most, never first or last.
 const START = 'A-Z_a-z\\xC0-\\xD6\\xD8-\\xF6\\xF8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}';
 const NCNAME = `[${START}][${START}.0-9\\xB7\\u0300-\\u036F\\u203F\\u2040-]*`;
 const QNAME = new RegExp(`^(?:${NCNAME}:)?${NCNAME}$`, 'u');
 const DECLARATION = /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])(1\.[0-9]+)\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][\w.-]*)\3)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\5)?[ \t\r\n]*\?>$/;
-const ATTRIBUTE = /[ \t\r\n]+([^ \t\r\n=]+)[ \t\r\n]*=[ \t\r\n]*(["'])(.*?)\2/gsd;
+const ATTRIBUTE = /[ \t\r\n]+([^ \t\r\n=]+)[ \t\r\n]*=[ \t\r\n]*(["'])(.*?)\2/gs;
 const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 const XML = 'http://www.w3.org/XML/1998/namespace', XMLNS = 'http://www.w3.org/2000/xmlns/';
-const XML_NS = new Map([['xml', XML]]);
+/** The prefixes in scope at an element: `get` answers one's namespace. A scope holds its own declarations and a link to the scope above, so a declaration is kept once, however much is nested in it. */
+class Scope {
+  constructor(up, known = new Map()) { this.up = up; this.depth = up ? up.depth + 1 : 0; this.known = known; }
+  get(prefix) {
+    let s = this;
+    while (s && !s.known.has(prefix)) s = s.up;
+    const uri = s?.known.get(prefix);
+    if (s) this.known.set(prefix, uri); // kept where it was asked, so the elements of one scope walk the chain once
+    return uri;
+  }
+}
+const NO_SCOPE = new Scope(undefined, new Map([['', undefined], ['xml', XML]]));
+// The longest chain of scopes `get` walks. libxml2 reads no element nested deeper than this unless told to.
+const NESTED = 256;
 
 const lines = (s) => s.replace(/\r\n?/g, '\n');
 const unescape = (s) => s.replace(/&(?:#(\d+);|#x([\da-fA-F]+);|([^&;<\s]+);)?/g, (m, d, x, name) => {
@@ -33,25 +46,29 @@ const attributeValue = (s) => {
 };
 
 /**
- * The root element of an XML file: the reading the writer itself uses. Each element is plain data: `name` as written, `ns` and `local` resolved (`ns` null in no namespace), `path` its writer path, `from` and `to` the bytes of the whole element, `attributes` by name as written (xmlns and xmlns:* left out), each `{ value, path, from, to }` with its value normalized and unescaped and its span inside the quotes, `scope` the prefixes in scope (`''` the default namespace), `children` its child elements, `content` the bytes between its tags (null for `<a/>`), and `text` a leaf's text, unescaped, CRLF and CR read as LF ('' for `<a/>`, undefined when it has child elements). Offsets are byte offsets into the bytes given, a BOM counted.
+ * The root element of an XML file, read as the writer reads it. Each element is plain data: `name` as written, `ns` and `local` resolved (`ns` null in no namespace), `path` its writer path, `from` and `to` the bytes of the whole element, `attributes` by name as written (xmlns and xmlns:* left out), each `{ value, path, from, to }`, its value normalized and unescaped and its span inside the quotes, `scope` the prefixes in scope, by `scope.get(prefix)` (`''` the default namespace), `children` its child elements, `content` the bytes between its tags (null for `<a/>`), and `text` a leaf's text, unescaped, CRLF and CR read as LF ('' for `<a/>`, undefined when it has child elements). Offsets are byte offsets into the bytes given, a BOM counted.
  * Throws a SyntaxError on bytes it does not read.
  * @param {Uint8Array} bytes
  */
 export function root(bytes) {
   let text;
   try { text = decoder.decode(bytes); } catch { throw new SyntaxError('the file is not UTF-8'); }
+  return parse(text, NO_SCOPE, bytes.length);
+}
+/** The root element of a text: a file's, of `size` bytes, or a piece about to go into one, read in the scope of the place it goes to. */
+function parse(text, scope = NO_SCOPE, size) {
   const bad = NOT_CHAR.exec(text);
   if (bad) throw new SyntaxError(`U+${bad[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} at character ${bad.index} is a character XML 1.0 does not allow`);
-  let i = text.startsWith('﻿') ? 1 : 0, i0 = i, b = 3 * i;
-  // Bytes counted forward only: the scan meets every offset it keeps in increasing order, so counting is O(n) for the file.
-  const at = (k) => { b += encoder.encode(text.slice(i0, k)).length; i0 = k; return b; };
+  let i = text.startsWith('﻿') ? 1 : 0, i0 = 0, b = 0;
+  // The byte offset of a character's, each half of a surrogate pair two bytes. Counted forward only: the scan meets the offsets it keeps in increasing order.
+  const at = (k) => { for (; i0 < k; i0++) { const c = text.charCodeAt(i0); b += c < 0x80 ? 1 : c < 0x800 || (c >= 0xd800 && c < 0xe000) ? 2 : 3; } return b; };
   const stack = [];
   let top, doctype = false;
   for (const start = i; i < text.length;) {
     TOKEN.lastIndex = i;
     const m = TOKEN.exec(text);
-    if (!m) throw new SyntaxError(text.startsWith('<!DOCTYPE', i) ? 'a DOCTYPE with an internal subset is a DTD, not read' : `unreadable markup at character ${i}`);
-    const [t, endName, name, attrs, empty] = m, s = i, parent = stack.at(-1);
+    if (!m) throw new SyntaxError(text.startsWith('<!DOCTYPE', i) ? 'a DOCTYPE with an internal subset, a DTD, is not read, nor one not well-formed: a name, then SYSTEM or PUBLIC with its literals, or neither' : `unreadable markup at character ${i}`);
+    const [t, doctypeName, endName, name, attrs, empty] = m, s = i, parent = stack.at(-1);
     i = TOKEN.lastIndex;
     if (t.startsWith('<?')) {
       const target = /^<\?([^ \t\r\n?]+)(?:[ \t\r\n]|\?>$)/.exec(t)?.[1];
@@ -68,9 +85,9 @@ export function root(bytes) {
     } else if (t.startsWith('<!--')) {
       const body = t.slice(4, -3);
       if (body.includes('--') || body.endsWith('-')) throw new SyntaxError(`a comment at character ${s} holds --`);
-    } else if (t.startsWith('<!DOCTYPE')) {
+    } else if (doctypeName !== undefined) {
       if (top || doctype) throw new SyntaxError('a DOCTYPE stands only once, before the root element');
-      if (!QNAME.test(/^<!DOCTYPE[ \t\r\n]+([^ \t\r\n>]+)/.exec(t)?.[1] ?? '')) throw new SyntaxError('a DOCTYPE with no name');
+      if (!QNAME.test(doctypeName)) throw new SyntaxError(`a DOCTYPE of ${doctypeName}, which is not a name`);
       doctype = true;
     } else if (t.startsWith('<![CDATA[')) {
       if (!parent) throw new SyntaxError('CDATA outside the root');
@@ -83,22 +100,24 @@ export function root(bytes) {
     } else if (name !== undefined) {
       if (!parent && top) throw new SyntaxError('a second root element');
       if (!QNAME.test(name)) throw new SyntaxError(`<${name}> is not a name`);
-      const e = { name, ns: null, local: '', path: parent ? `${parent.path}/${parent.children.length}` : '', from: at(s), to: 0, attributes: new Map(), scope: parent?.scope ?? XML_NS, children: [], content: null, text: '' };
+      const above = parent?.scope ?? scope;
+      const e = { name, ns: null, local: '', path: parent ? `${parent.path}/${parent.children.length}` : '', from: at(s), to: 0, attributes: new Map(), scope: above, children: [], content: null, text: '' };
       const base = s + 1 + name.length, seen = new Set();
       for (const a of attrs.matchAll(ATTRIBUTE)) {
-        const [, n, , raw] = a;
+        const [whole, n, , raw] = a, end = base + a.index + whole.length - 1;
         if (!QNAME.test(n)) throw new SyntaxError(`<${name}> has ${n}, which is not a name`);
         if (seen.has(n)) throw new SyntaxError(`<${name}> has ${n} twice`);
         seen.add(n);
         if (n === 'xmlns' || n.startsWith('xmlns:')) {
           const p = n.slice(6), uri = attributeValue(raw);
           if (p === 'xmlns' || (p === 'xml') !== (uri === XML) || uri === XMLNS || (p && !uri)) throw new SyntaxError(`${n}="${uri}" is a declaration Namespaces in XML 1.0 forbids`);
-          if (e.scope === (parent?.scope ?? XML_NS)) e.scope = new Map(e.scope);
-          e.scope.set(p, uri);
+          if (e.scope === above) e.scope = new Scope(above);
+          e.scope.known.set(p, uri);
         } else {
-          e.attributes.set(n, { value: attributeValue(raw), path: `${e.path}/@${n}`, from: at(base + a.indices[3][0]), to: at(base + a.indices[3][1]) });
+          e.attributes.set(n, { value: attributeValue(raw), path: `${e.path}/@${n}`, from: at(end - raw.length), to: at(end) });
         }
       }
+      if (e.scope.depth > NESTED) throw new SyntaxError(`namespace declarations nested more than ${NESTED} deep`);
       const k = name.indexOf(':'), uri = e.scope.get(k < 0 ? '' : name.slice(0, k));
       if (k >= 0 && uri === undefined) throw new SyntaxError(`the prefix of <${name}> is not declared`);
       [e.ns, e.local] = [uri || null, name.slice(k + 1)];
@@ -126,24 +145,26 @@ export function root(bytes) {
   }
   if (stack.length) throw new SyntaxError(`<${stack.at(-1).name}> is not closed`);
   if (!top) throw new SyntaxError('no root element');
+  // Every offset kept is a part of this one count: right to the last byte, or none is to be spliced at.
+  if (size !== undefined && at(text.length) !== size) throw new SyntaxError(`${size} bytes, counted as ${at(text.length)}`);
   return top;
 }
 
-/** Every element and attribute under an element, by path: a queue, not recursion, so a deep file is no stack's limit. */
-const index = (top) => {
-  const into = new Map(), queue = [top];
-  for (const e of queue) {
-    into.set(e.path, e);
-    for (const a of e.attributes.values()) into.set(a.path, a);
-    for (const c of e.children) queue.push(c);
-  }
-  return into;
+/** The element or attribute at a path, or undefined. A node's own path is the one asked, so a step that is no position (`01`, `length`) finds none. */
+const find = (top, path) => {
+  let n = top;
+  for (const step of path.split('/').slice(1)) n = step.startsWith('@') ? n?.attributes?.get(step.slice(1)) : n?.children?.[step];
+  return n?.path === path ? n : undefined;
 };
+const lineEnd = (bytes) => /\r\n|\n|\r/.exec(decoder.decode(bytes))?.[0] ?? '\n';
 
-// An element made from plain data, `{ name, attributes, children }`, as one line of markup: attributes in their order, quoted `"`, and escaped as `write` escapes them; text escaped as `write`
-// escapes a leaf's, an LF written as `eol`; an element with no children written `<a/>`. Refused: a TypeError for what is not of those types, a RangeError for what XML 1.0 cannot hold.
+// How a value is spelled: an attribute's inside its quote, a text with an LF as the file's line ending. A CR goes before the LF, so the line ending is not escaped again.
+const ESCAPE = { '&': '&amp;', '<': '&lt;', '"': '&quot;', "'": '&apos;', '\t': '&#9;', '\n': '&#10;', '\r': '&#13;' };
+const quoted = (s, quote) => s.replace(/[&<\t\n\r]/g, (c) => ESCAPE[c]).replaceAll(quote, ESCAPE[quote]);
+const texted = (s, eol) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll(']]>', ']]&gt;').replaceAll('\r', '&#13;').replaceAll('\n', eol);
+
+// An element made from plain data, `{ name, attributes, children }`, as one line of markup: attributes in their order, an element with no children written `<a/>`. Refused: a TypeError for what is not of those types, a RangeError for what XML 1.0 cannot hold.
 // ponytail: recursion, so a tree some thousands deep meets the stack's limit, itself a RangeError; a BCF is a few levels deep.
-const ESCAPE = { '&': '&amp;', '<': '&lt;', '"': '&quot;', '\t': '&#9;', '\n': '&#10;', '\r': '&#13;' };
 const chars = (s, what) => {
   if (!s.isWellFormed()) throw new RangeError(`${what} holds a lone surrogate, which UTF-8 does not write`);
   const bad = NOT_CHAR.exec(s);
@@ -163,7 +184,7 @@ function markup(e, eol) {
     if (!QNAME.test(n)) throw new RangeError(`<${name}> has ${JSON.stringify(n)}, which is not a name XML writes: a QName`);
     if (typeof v !== 'string') throw new TypeError(`the attribute ${n} of <${name}> is a string, not ${typeof v}`);
     chars(v, `the attribute ${n} of <${name}>`);
-    s += ` ${n}="${v.replace(/[&<"\t\n\r]/g, (c) => ESCAPE[c])}"`;
+    s += ` ${n}="${quoted(v, '"')}"`;
   }
   if (!children.length) return `${s}/>`;
   s += '>';
@@ -171,8 +192,7 @@ function markup(e, eol) {
   let t = '';
   const flush = () => {
     chars(t, `the text of <${name}>`);
-    // CR before LF, as in `write`: the line ending written for an LF is not escaped again.
-    s += t.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll(']]>', ']]&gt;').replaceAll('\r', '&#13;').replaceAll('\n', eol);
+    s += texted(t, eol);
     t = '';
   };
   for (const c of children) {
@@ -192,64 +212,67 @@ const same = (g, e) => {
     && kids.length === e.children.length && (kids.length > 0 || e.text === (g.children ?? []).join(''))
     && kids.every((c, i) => same(c, e.children[i]));
 };
-const readBack = (bytes, path, element, at, n) => {
-  let e;
-  try { e = index(root(bytes)).get(path); } catch (x) { throw new RangeError(`it would not read: ${x.message}`); }
-  if (at !== undefined) e = e.children.length === n + 1 ? e.children[at] : undefined;
-  if (!e || !same(element, e)) throw new RangeError('it would not read back as the data given');
-  return bytes;
+/** `x`, the markup of `elements`, once it reads as them between the tags of an element in `scope`. It opens no tag it does not close, so what follows it reads as before. */
+const proved = (x, elements, scope) => {
+  let kids;
+  try { kids = parse(`<x>${x}</x>`, scope).children; } catch (e) { throw new RangeError(`it would not read: ${e.message}`); }
+  if (kids.length !== elements.length || !elements.every((g, i) => same(g, kids[i]))) throw new RangeError('it would not read back as the data given');
+  return x;
 };
 
 /**
  * A new XML document from plain data: the declaration `<?xml version="1.0" encoding="UTF-8"?>`, an LF, and the element on one line, in UTF-8 with no BOM. The same data gives the same bytes.
- * Read again by `root` before it is given, and refused when it would not read as the data given.
+ * The element is read again before it is given, and refused when it would not read as the data given.
  * Throws a TypeError for what is not `{ name: string, attributes?: { [name]: string }, children?: (string | element)[] }`, a RangeError for a name that is no QName, a character XML 1.0 does not
  * allow or a lone surrogate, and what `root` refuses: an undeclared prefix, an attribute twice under two prefixes, a declaration Namespaces in XML 1.0 forbids.
  * @param {{ name: string, attributes?: Record<string, string>, children?: (string | object)[] }} element
  * @returns {Uint8Array}
  */
 export function make(element) {
-  return readBack(encoder.encode(`<?xml version="1.0" encoding="UTF-8"?>\n${markup(element, '\n')}`), '', element);
+  return encoder.encode(`<?xml version="1.0" encoding="UTF-8"?>\n${proved(markup(element, '\n'), [element], NO_SCOPE)}`);
 }
 
 /**
- * A new element put into a document, as a child of the element at `path` (the writer's path), at position `at` among its child elements (its last unless given): one insertion of bytes,
- * every other byte kept, the element on one line in the file's line ending. Put before a child element, it is followed by the whitespace that stands before that child; put after the last,
- * preceded by the whitespace before the last; into an element with no child elements, at the start of its content, with none. Into `<a/>`, which has no content, the one byte `/` is
- * replaced: `<a/>` becomes `<a>…</a>`. Its prefixes are those in scope where it goes. Read again by `root`, the whole document, before it is given.
+ * New elements put into a document, as children of the element at `path` (the writer's path), from position `at` among its child elements (its last unless given): one insertion of bytes,
+ * every other byte kept, each element on one line in the file's line ending. A list gives the bytes its elements would, put in one after the other; an empty one changes nothing.
+ * Put before a child element, each is followed by the whitespace that stands before that child; put after the last, preceded by the whitespace before the last; into an element with no
+ * child elements, at the start of its content, with none. Into `<a/>`, which has no content, the one byte `/` is replaced: `<a/>` becomes `<a>…</a>`. Their prefixes are those in scope
+ * where they go, and they are read again in that scope before the document is given.
  * Throws a SyntaxError for bytes `root` does not read; a TypeError as `make` does, or for bytes not a Uint8Array or a path not a string; a RangeError as `make` does, for a path to no
- * element, a position past the last, a leaf holding text (it would become mixed content), or a document that would not read back with the element there.
+ * element, a position past the last, or a leaf holding text (it would become mixed content).
  * @param {Uint8Array} bytes
  * @param {string} path
- * @param {{ name: string, attributes?: Record<string, string>, children?: (string | object)[] }} element
+ * @param {{ name: string, attributes?: Record<string, string>, children?: (string | object)[] } | object[]} element one, or a list
  * @param {number} [at]
  * @returns {Uint8Array} the whole document, new bytes
  */
 export function insert(bytes, path, element, at) {
   if (!(bytes instanceof Uint8Array)) throw new TypeError('the document is a Uint8Array');
   if (typeof path !== 'string') throw new TypeError(`a path is a string, not ${typeof path}`);
-  const parent = index(root(bytes)).get(path);
-  if (!parent || !('children' in parent)) throw new RangeError(`no element at ${JSON.stringify(path)}`);
+  const parent = find(root(bytes), path);
+  if (!parent?.children) throw new RangeError(`no element at ${JSON.stringify(path)}`);
   const kids = parent.children, n = kids.length;
   at ??= n;
   if (!Number.isInteger(at) || at < 0 || at > n) throw new RangeError(`${at} is no position among the ${n} child elements of ${JSON.stringify(path)}`);
   if (!n && /[^ \t\r\n]/.test(parent.text)) throw new RangeError(`${JSON.stringify(path)} holds text: an element there would make it mixed content`);
-  const x = markup(element, /\r\n|\n|\r/.exec(decoder.decode(bytes))?.[0] ?? '\n');
+  const elements = Array.isArray(element) ? [...element] : [element], eol = lineEnd(bytes), next = kids[at], last = kids[n - 1];
   // The whitespace that stands before a byte offset: ASCII, so bytes and characters agree.
   const ws = (i) => { let j = i; while (j > 0 && [0x20, 0x09, 0x0a, 0x0d].includes(bytes[j - 1])) j--; return decoder.decode(bytes.subarray(j, i)); };
-  const [from, to, add] = at < n ? [kids[at].from, kids[at].from, x + ws(kids[at].from)]
-    : n ? [kids[n - 1].to, kids[n - 1].to, ws(kids[n - 1].from) + x]
-      : parent.content ? [parent.content.from, parent.content.from, x]
-        : [parent.to - 2, parent.to - 1, `>${x}</${parent.name}`];
+  const [from, before, after] = next ? [next.from, '', ws(next.from)] : last ? [last.to, ws(last.from), ''] : [parent.content?.from ?? parent.to - 2, '', ''];
+  const x = proved(elements.map((e) => before + markup(e, eol) + after).join(''), elements, parent.scope);
+  if (!x) return new Uint8Array(bytes);
+  // Between two tags, or in place of the `/` of `<a/>`: the bytes there say so, whatever was counted.
+  if (next ? bytes[from] !== 0x3c : parent.content ? bytes[from - 1] !== 0x3e : bytes[from] !== 0x2f || bytes[from + 1] !== 0x3e) throw new RangeError(`byte ${from} is not where an element can go`);
+  const [to, add] = parent.content ? [from, x] : [from + 1, `>${x}</${parent.name}`];
   const o = encoder.encode(add), out = new Uint8Array(bytes.length - (to - from) + o.length);
   out.set(bytes.subarray(0, from));
   out.set(o, from);
   out.set(bytes.subarray(to), from + o.length);
-  return readBack(out, path, element, at, n);
+  return out;
 }
 
 // Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its shared code.
-const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
+const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && [...v].every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
 const pointer = (path) => {
   if (typeof path !== 'string') throw new TypeError(`a path is a string, not ${typeof path}`);
   return path === '' || (path.startsWith('/') && !/~(?![01])/.test(path));
@@ -263,54 +286,42 @@ export function xmlWriter({ claims = (location) => /\.(xml|ids)$/i.test(location
   return {
     claims,
     open(bytes) {
-      let nodes;
-      try { nodes = index(root(bytes)); } catch (e) { return refuse('open-unreadable', e.message); }
-      const eol = /\r\n|\n|\r/.exec(decoder.decode(bytes))?.[0] ?? '\n';
+      let top;
+      try { top = root(bytes); } catch (e) { return refuse('open-unreadable', e.message); }
+      const eol = lineEnd(bytes);
       // ponytail: a position names an element while a session lasts; `shifted`, or a key, is the next version, as step says of instance numbers.
-      const find = (path) => {
+      const node = (path) => {
         if (!pointer(path)) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
-        return nodes.get(path) ?? refuse('edit-target-absent', `no element or attribute at ${JSON.stringify(path)}`);
+        return find(top, path) ?? refuse('edit-target-absent', `no element or attribute at ${JSON.stringify(path)}`);
       };
-      const splice = (start, end, out) => ({ ok: true, edit: { start, end, bytes: typeof out === 'string' ? encoder.encode(out) : out } });
       return {
         ok: true,
         document: {
           locate(path) {
-            const n = find(path);
+            const n = node(path);
             return n.ok === false ? n : { ok: true, start: n.from, end: n.to };
           },
           write(path, value) {
             if (!isEditData(value)) throw new TypeError('a value is EditData: a scalar, an array or a Map, never a plain object');
-            const n = find(path);
+            const n = node(path);
             if (n.ok === false) return n;
             if (typeof value !== 'string') return refuse('edit-unrepresentable', 'a value in XML is a string');
             const element = 'children' in n;
             if (element && n.children.length) return refuse('edit-unrepresentable', `${JSON.stringify(path)} has child elements: located, not written`);
             if (element && !n.content) return refuse('edit-unrepresentable', `${JSON.stringify(path)} is written <a/>: its text would rewrite its tag`);
-            const { from, to } = element ? n.content : n;
-            if (value === (element ? n.text : n.value)) return splice(from, to, Uint8Array.prototype.slice.call(bytes, from, to));
+            const { from: start, to: end } = element ? n.content : n, old = element ? n.text : n.value;
+            if (value === old) return { ok: true, edit: { start, end, bytes: new Uint8Array(bytes.subarray(start, end)) } };
             // ponytail: a leaf holding a comment, CDATA or a PI is located, and written only with its own value.
-            if (element && bytes.subarray(from, to).includes(0x3c)) return refuse('edit-unrepresentable', `${JSON.stringify(path)} holds a comment, CDATA or a PI: written, its markup would be lost`);
+            if (element && bytes.subarray(start, end).includes(0x3c)) return refuse('edit-unrepresentable', `${JSON.stringify(path)} holds a comment, CDATA or a PI: written, its markup would be lost`);
             if (NOT_CHAR.test(value)) return refuse('edit-unrepresentable', 'the value holds a character XML 1.0 does not allow');
-            let out;
-            if (element) {
-              // CR before LF: a CR becomes a reference first, so the line ending written for an LF is not escaped again.
-              out = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll(']]>', ']]&gt;').replaceAll('\r', '&#13;').replaceAll('\n', eol);
-            } else {
-              const quote = bytes[from - 1] === 0x27 ? "'" : '"';
-              const escapes = { '&': '&amp;', '<': '&lt;', '\t': '&#9;', '\n': '&#10;', '\r': '&#13;', [quote]: quote === '"' ? '&quot;' : '&apos;' };
-              out = value.replace(/[&<\t\n\r"']/g, (c) => escapes[c] ?? c);
-            }
-            // Read back: the whole file, read again with the edit in, holds the value at the same path.
-            // ponytail: a write reads the whole file again, O(n) per write; read a one-tag snippet, as step does, when files grow large.
-            const o = encoder.encode(out), after = new Uint8Array(bytes.length - (to - from) + o.length);
-            after.set(bytes.subarray(0, from));
-            after.set(o, from);
-            after.set(bytes.subarray(to), from + o.length);
-            let back;
-            try { back = index(root(after)).get(path); } catch {}
-            if (!back || (element ? back.text : back.value) !== value) return refuse('edit-read-back', `${JSON.stringify(path)} would not read back as the value given`);
-            return splice(from, to, o);
+            // Read back in one tag, with the delimiters that stand at each end of it. The old bytes prove the place: they hold the old value. The new prove the piece: they hold the new one, and
+            // no closing delimiter, so the reader leaves them where it left the old ones and what follows reads as before.
+            const reads = (s) => (element ? parse(`<a${s}/a>`).text : parse(`<a a=${s}/>`).attributes.get('a').value);
+            try {
+              const was = decoder.decode(bytes.subarray(start - 1, end + 1)), open = was[0], close = was.at(-1), out = element ? texted(value, eol) : quoted(value, open);
+              if (reads(was) === old && !out.includes(close) && reads(open + out + close) === value) return { ok: true, edit: { start, end, bytes: encoder.encode(out) } };
+            } catch {}
+            return refuse('edit-read-back', `${JSON.stringify(path)} would not read back as the value given`);
           }
         }
       };

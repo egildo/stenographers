@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 — unreleased
+
+- **Breaking: `scope` is no longer a Map.** An element's `scope` answers `scope.get(prefix)` and nothing else of a
+  Map's: it holds its own declarations and a link to the scope above, where each element that declared a prefix held a
+  copy of them all, and a 42 kB BCF ended the process.
+- **Breaking: more than 256 elements that declare a namespace, each inside the other, are refused.** `root` throws and
+  `open` answers `open-unreadable`. A file as deep that declares less opens as before.
+- **Breaking: a DOCTYPE is read whole.** `<!DOCTYPE a foo>`, or a `SYSTEM` or `PUBLIC` without its literals, is refused.
+  A `>` or a `[` inside a literal, which was refused, is read.
+- **Breaking: an array with a hole is not a value.** `write` throws a TypeError, as for a plain object.
+- **`write` costs its value, not the file.** The new bytes are read back in one tag, between the delimiters that stand
+  around the old value in the file. If the old value is not found there, the bytes changed since `open` say, the write
+  is `edit-read-back`.
+- **`insert` takes a list.** The bytes are those of its elements put in one after the other; an empty list changes
+  nothing. What goes in is read back in the scope of its place, and no longer with the whole document.
+- **Reading is faster.** Bytes are counted in a loop, and the count is checked against the file's length.
+- **An SVG is written with a `claims` for `.svg`**, and a test shows it.
+
 ## 0.2.0 — 2026-12-12
 
 - **`make` writes a new document, and `insert` adds an element.** Two plain functions beside the reading, so a BCF
