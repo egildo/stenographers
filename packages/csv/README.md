@@ -47,7 +47,8 @@ rows are named by their first cell and columns by their header, so nothing along
 version could move.
 
 **Style.** A cell is quoted when its value holds the delimiter, a quote, a line break or an outer space, or when its
-old bytes were quoted; otherwise bare. The line ending is the file's first break. Nothing else in the file is touched.
+old bytes were quoted; otherwise bare. The line ending is the file's first break. A byte order mark at the start of the file is kept, and is no part of the
+first header. Nothing else in the file is touched.
 
 **Refusals.** The shared codes, and three of its own: `row-key-duplicate` for a path to a row whose key cell
 another row has too, or a write that would make one; `row-ragged` for a path to a row with more or fewer cells than
@@ -68,6 +69,7 @@ caller's.
 
 `npm test`: the seven laws of `@stenographers/stenography` over viale-merello's `model/floors/types.csv`, a small
 file with CRLF line ends, a quoted cell holding a comma, a quote and a line break, an empty cell and a quoted cell
-that needs no quotes, and a bare file with no line ending after its last row; the same seven laws over a
+that needs no quotes, a bare file with no line ending after its last row, and one that opens with a byte order
+mark, as Excel saves it; the same seven laws over a
 semicolon-separated file and over BelType's bill, keyed by its date column; and `test/writer.test.js`, each edit
 in exact bytes.

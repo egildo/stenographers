@@ -53,6 +53,6 @@ const host = (delimiter, key, files) => ({
   }
 });
 
-run(host(',', undefined, ['bare.csv', 'floors-types.csv', 'small.csv']), 'csv');
+run(host(',', undefined, ['bare.csv', 'excel.csv', 'floors-types.csv', 'small.csv']), 'csv');
 run(host(';', undefined, ['semicolon.csv']), 'csv, semicolon');
 run(host(';', 'data', ['letture.csv']), 'csv, keyed by data');

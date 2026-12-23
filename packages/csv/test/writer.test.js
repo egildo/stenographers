@@ -130,6 +130,19 @@ test('a key column: rows named by it, the first cell a plain cell; without it th
   assert.throws(() => csvWriter({ key: 1 }), TypeError);
 });
 
+test('a file Excel saved as UTF-8 opens with a byte order mark: it is kept, its 3 bytes are counted, and it is no part of the first header', () => {
+  const kept = new TextDecoder('utf-8', { ignoreBOM: true });
+  const bytes = bytesOf('excel.csv'), text = kept.decode(bytes);
+  assert.equal(text[0], '\uFEFF');
+  const edited = (edit) => { const { start, end, bytes: out } = edit(csvWriter({ key: 'Nome' }).open(bytes).document).edit; return kept.decode(new Uint8Array([...bytes.subarray(0, start), ...out, ...bytes.subarray(end)])); };
+  assert.equal(edited((d) => d.write('/massetto/Spessore', '9')), text.replace('massetto,8,', 'massetto,9,'));
+  assert.equal(edited((d) => d.write('/guaina/Nota', 'ardesiata')), text.replace('bitume, liscia', 'ardesiata'));
+  assert.equal(edited((d) => d.add('/rasante', new Map([['Spessore', '2']]))), `${text}rasante,2,\r\n`);
+  assert.equal(edited((d) => d.remove('/intonaco')), text.replace('intonaco,"1,5",\r\n', ''));
+  const root = csvWriter().open(bytes).document.locate('');
+  assert.deepEqual([root.start, root.end], [0, bytes.length]);
+});
+
 test('shifted: a row named by its first cell never shifts', () => {
   const doc = csvWriter().open(bytesOf('bare.csv')).document;
   const newer = csvWriter().open(new TextEncoder().encode('Name,Value\nz,0\na,1\nb,2\n')).document;

@@ -81,7 +81,8 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
       const byKey = new Map();
       for (const r of rows) { const v = r.cells[k]?.value; byKey.set(v, [...(byKey.get(v) ?? []), r]); }
       // ponytail: O(n) per offset; a prefix table if a register grows past a few thousand rows.
-      const byte = (i) => encoder.encode(text.slice(0, i)).length;
+      const mark = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0; // a byte order mark, which the decoder leaves out of the text
+      const byte = (i) => mark + encoder.encode(text.slice(0, i)).length;
       const splice = (from, to, out) => ({ ok: true, edit: { start: byte(from), end: byte(to), bytes: encoder.encode(out) } });
       // The row a key names, or the refusal.
       const row = (key) => {
@@ -127,7 +128,8 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
           locate(path) {
             const t = find(path);
             if (t.ok === false) return t;
-            const span = t.root ? { from: 0, to: text.length } : t.cell ?? t.row;
+            if (t.root) return { ok: true, start: 0, end: bytes.length };
+            const span = t.cell ?? t.row;
             return { ok: true, start: byte(span.from), end: byte(span.to) };
           },
           write(path, value) {
