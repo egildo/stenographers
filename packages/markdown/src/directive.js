@@ -1,9 +1,7 @@
-// The directive: core's rule (BelType's packages/core/src/plugins/directives.js) and the container's stenographer, which ./write.js's `block` asks for the element a container directive means. `directives` marks each container and leaf directive of a tree of the plain parse, in place, with the element core gives it (`data.hName`, `data.hProperties`): a built-in's or a binding's tag and class, any other name a `div` (a leaf a `span`) of class `directive directive-name`, the author's attributes over the class (an author's `.class` replaces it, as core's spread does). A binding's container takes its `title` attribute, or the binding's default title, as a first paragraph of class `directive-title` (`data.directiveTitle`, which ./html.js's `hastOf` draws), the attribute not written on the element. Its children and their positions are left as they are.
-//
-// The container's write: `:::name[label]{attributes}` … `:::` over its old bytes. Its first `p` after the title is the label when the directive has one (to-hast renders it as a paragraph flagged `directiveLabel`). The opening line and the closing fence keep their bytes; a label that changed is written inside its brackets; a title that changed is written inside its attribute's quotes, an attribute added or removed alone; the content is a flow (./flow.js) over the old blocks, paired with the new by meaning from both ends inward and in order in the middle when the counts match. A nested directive is one of those blocks, so writeNode routes it back here. The result is read back and refuses unless it means the element; an unclosed directive refuses.
+// The directive: core's rule (BelType's packages/core/src/plugins/directives.js) and the container's stenographer. `directives` marks each container and leaf directive of a tree of the plain parse, in place, with the element core gives it: a built-in's or a binding's tag and class, any other name a `div` (a leaf a `span`) of class `directive directive-name`, the author's attributes over the class. A binding's container takes its `title` attribute, or the binding's default title, as a first paragraph of class `directive-title`. The container is written over its own bytes: its opening line keeps what did not change of its label, its title and its attributes, its closing fence stays, and what is between them is a flow (./flow.js). The result is read back and must mean the element, or the directive refuses; an unclosed one refuses.
 import { isBlock, span, start, end, inline, readBack } from './write.js';
-import { domOf, means, bare } from './html.js';
-import { writeFlow } from './flow.js';
+import { means, bare } from './html.js';
+import { flowOver } from './flow.js';
 
 /** Core's built-ins, as its directives plugin has them. */
 export const BUILT_IN = {
@@ -114,9 +112,8 @@ export function directive(el, md, ctx) {
   if (lastNl < a || !/^ {0,3}:{3,}[ \t]*$/.test(text.slice(lastNl + 1, b))) return null;
   const label = md.children[0]?.data?.directiveLabel ? md.children[0] : null;
   const old = md.children.slice(label ? 1 : 0);
-  const nodes = [...el.childNodes];
-  if (nodes.some((n) => (n.nodeType === 3 ? /\S/.test(n.data) : !isBlock(n)))) return null;
-  const news = nodes.filter((n) => n.nodeType === 1);
+  const news = [...el.childNodes].filter((n) => n.nodeType !== 3 || /\S/.test(n.data));
+  if (news.some((n) => n.nodeType !== 8 && !isBlock(n))) return null;
   // The title: a binding's first paragraph, plain text, the attribute's value; gone, the attribute goes.
   const titleEl = 'defaultTitle' in own && news[0]?.localName === 'p' && news[0].getAttribute('class') === 'directive-title' ? news.shift() : null;
   if (titleEl && [...titleEl.childNodes].some((n) => n.nodeType !== 3)) return null;
@@ -152,20 +149,7 @@ export function directive(el, md, ctx) {
   head = reattribute(head, after + head.length - (open - a), had, want);
   if (head == null) return null;
 
-  const same = (i, j) => !ctx.force && means(news[i], old[j]);
-  const n = news.length, m = old.length;
-  let h = 0;
-  while (h < n && h < m && same(h, h)) h++;
-  let t = 0;
-  while (t < n - h && t < m - h && same(n - 1 - t, m - 1 - t)) t++;
-  const blocks = news.map((e, i) => {
-    const edge = i < h || i >= n - t;
-    return { el: e, j: edge ? (i < h ? i : m - n + i) : n === m ? i : -1, same: edge };
-  });
-  const file = { defs: ctx.defs, markdown: ctx.markdown };
-  // No new blocks: nothing between the fences. Old blocks: the flow over the lines between them. None old: the flow alone.
-  let body = '';
-  if (n) body = (m ? writeFlow(blocks, { text, spans: old.map((k) => [start(k), end(k)]), from: open + 1, to: lastNl + 1 }, file) : writeFlow(blocks, { text: '', spans: [] }, file)).text;
+  const body = flowOver(news, old, { text: text.slice(open + 1, lastNl + 1), base: open + 1 }, ctx);
   const out = `${head}\n${body}${text.slice(lastNl + 1, b)}`;
 
   // Read back as a whole; a title deleted reads back as the default one, which is what core shows.

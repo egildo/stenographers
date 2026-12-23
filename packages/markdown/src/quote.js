@@ -1,7 +1,8 @@
-// The blockquote (the studio's notes/markdown-round-3-orchestration.md, round 3b): a quote over its old bytes, which ./write.js's `block` asks for a `blockquote` over a blockquote. Each line's `> ` prefix is taken off (remembering it exactly; a lazy line has none) and the body parsed alone, the file's definitions after it, so the blocks are written the way a document's are: the new blocks are paired with the old by meaning (the common head and tail, the middle in order when the counts match), a pair is written over its old slice by `writeNode`, a block without a partner is written fresh, an old one without a partner goes with its gap, and the gaps are the body's. The prefixes go back line by line while the line count is unchanged; once it changed every line takes the first line's prefix (a blank one the prefix trimmed). The result is read back and must mean the element, whitespace between its blocks aside, or the quote refuses. A body holding a definition refuses (to-hast has no element for it to pair).
-import { sliceOf, span, start, end, writeNode, writeFresh, readBack } from './write.js';
+// The blockquote: each line's `> ` prefix is taken off (a lazy line has none) and the body written as a file's blocks are (./flow.js), then the prefixes go back, line by line while there are as many lines, and where there are not, or that does not read back, every line takes that of the first line of text (an empty one the prefix trimmed). The result is read back and must mean the element, or the quote refuses.
+import { sliceOf, readBack, empty } from './write.js';
 import { parseMarkdown } from './parse.js';
-import { means, bare } from './html.js';
+import { bare } from './html.js';
+import { flowOver } from './flow.js';
 
 /**
  * A blockquote's bytes over its old slice, or null (the lane change).
@@ -17,33 +18,14 @@ export function quote(el, md, ctx) {
   const lines = sliceOf(ctx, md).split('\n');
   const prefixes = lines.map((l) => /^ {0,3}> ?/.exec(l)?.[0] ?? '');
   const body = lines.map((l, i) => l.slice(prefixes[i].length)).join('\n');
-  const old = parseMarkdown(body, ctx.markdown, ctx.defs).children;
-  if (!old.length || old.some((k) => k.type === 'definition' || k.type === 'footnoteDefinition')) return null;
-  const b = { src: body };
-  const n = kids.length, m = old.length;
-  const same = (i, j) => !ctx.force && means(kids[i], old[j]);
-  let h = 0;
-  while (h < n && h < m && same(h, h)) h++;
-  let t = 0;
-  while (t < n - h && t < m - h && same(n - 1 - t, m - 1 - t)) t++;
-  const pairs = kids.map((c, i) => [c, i < h ? old[i] : i >= n - t ? old[m - n + i] : n === m ? old[i] : null]);
-  const gaps = old.slice(1).map((k, i) => span(b, end(old[i]), start(k)));
-  let out = span(b, 0, start(old[0])), gap = gaps[0] ?? '\n\n';
-  for (const [i, [c, k]] of pairs.entries()) {
-    let w;
-    if (k) {
-      // A block its old one's stenographer cannot write (it changed kind: a paragraph made a heading) is written fresh, Markdown where it can be, raw HTML where not.
-      w = i < h || i >= n - t ? sliceOf(b, k) : writeNode(c, { text: sliceOf(b, k), column: 0, defs: ctx.defs, markdown: ctx.markdown }, ctx) ?? writeFresh(c, ctx);
-      gap = gaps[old.indexOf(k)] ?? gaps.at(-1) ?? '\n\n';
-    } else w = writeFresh(c, ctx);
-    out += w + (i + 1 < n ? gap : '');
-  }
-  out += span(b, end(old.at(-1)), body.length);
+  // Behind a line end, so that two rules round a line are not read as frontmatter.
+  const out = flowOver(kids, parseMarkdown(`\n${body}`, ctx.markdown, ctx.defs).children, { text: body, base: 1 }, ctx);
   const outLines = out.split('\n');
-  const first = prefixes[0];
-  // A blank line never takes a lazy line's empty prefix: without its `>` it would end the quote.
-  const result = outLines.map((l, i) => (outLines.length === lines.length && (l || prefixes[i]) ? prefixes[i] : l ? first : first.trimEnd()) + l).join('\n');
-  const { md: back, dom: read } = readBack(result, ctx);
-  const dom = back?.type === 'blockquote' && read;
-  return dom && bare(dom).isEqualNode(bare(el)) ? result : null;
+  // An empty line never takes a lazy line's empty prefix, since without its `>` it would end the quote, nor a line of text an empty one's.
+  const was = body.split('\n'), first = prefixes.find((p, i) => p && !empty(was[i])) ?? prefixes[0];
+  const put = (own) => outLines.map((l, i) => (own && empty(l) === empty(was[i]) ? prefixes[i] : empty(l) ? first.trimEnd() : first) + l).join('\n');
+  return [outLines.length === lines.length, false].map(put).find((result) => {
+    const { md: back, dom } = readBack(result, ctx);
+    return back?.type === 'blockquote' && !!dom && bare(dom).isEqualNode(bare(el));
+  }) ?? null;
 }

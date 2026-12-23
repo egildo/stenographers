@@ -156,11 +156,12 @@ export function pairDialect(n, o, ctx) {
 /**
  * An inline element with no old bytes, when a notation writes it: its bytes, or `undefined` when it is not this file's (./write.js's `fresh` goes on). What the notation cannot carry is raw HTML: a mark with a class outside core's table, any other attribute, no content, or what the notation cannot carry.
  * @param {Element} n
+ * @param {object} [ctx] the stenographers' context
  * @returns {string | undefined}
  */
-export function freshDialect(n) {
+export function freshDialect(n, ctx) {
   if (!KINDS[n.localName]) return undefined;
-  const inner = [...n.childNodes].map(fresh).join('');
+  const inner = [...n.childNodes].map((c) => fresh(c, ctx)).join('');
   if (!n.childNodes.length || uncarried(n)) return n.outerHTML;
   if (n.localName === 'mark') { const k = keyOf(n); return k == null ? n.outerHTML : `${opening(k)}${inner}==`; }
   const ch = n.localName === 'sub' ? '~' : '^';

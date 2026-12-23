@@ -59,16 +59,16 @@ test('an inserted item takes the marker and the content indent above it', () => 
 
 test('an inserted item written with typed text escapes it, and a line break keeps the content indent', () => {
   assert.equal(write('- a\n- b', (el) => insert(el, 1, '1. x *y*')), '- a\n- 1\\. x \\*y\\*\n- b');
-  assert.equal(write('1. a\n2. b', (el) => insert(el, 1, 'x\ny')), '1. a\n2. x\n   y\n2. b');
+  assert.equal(write('1. a\n2. b', (el) => insert(el, 1, 'x\ny')), '1. a\n2. x\n   y\n3. b');
 });
 
-test('insert in an ordered list: the number after the one above, the delimiter kept, the items below not renumbered', () => {
-  assert.equal(write('1. a\n2. b\n3. c', (el) => insert(el, 1, 'new')), '1. a\n2. new\n2. b\n3. c');
+test('insert in an ordered list that counts by ones: it goes on counting, the delimiter kept', () => {
+  assert.equal(write('1. a\n2. b\n3. c', (el) => insert(el, 1, 'new')), '1. a\n2. new\n3. b\n4. c');
   assert.equal(write('1. a\n2. b\n3. c', (el) => insert(el, 3, 'new')), '1. a\n2. b\n3. c\n4. new');
   assert.equal(write('3) a\n4) b', (el) => insert(el, 2, 'new')), '3) a\n4) b\n5) new');
-  assert.equal(write('3) a\n4) b', (el) => insert(el, 1, 'new')), '3) a\n4) new\n4) b');
-  // First: the number of the item below, the list's start unchanged.
-  assert.equal(write('3) a\n4) b', (el) => insert(el, 0, 'new')), '3) new\n3) a\n4) b');
+  assert.equal(write('3) a\n4) b', (el) => insert(el, 1, 'new')), '3) a\n4) new\n5) b');
+  // First: the list's start unchanged.
+  assert.equal(write('3) a\n4) b', (el) => insert(el, 0, 'new')), '3) new\n4) a\n5) b');
 });
 
 test('two items inserted in a row count on', () => {

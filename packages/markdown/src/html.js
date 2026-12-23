@@ -48,21 +48,29 @@ export function means(node, mdast) {
   return dom.length === 1 && bare(dom[0]).isEqualNode(bare(node));
 }
 
-// The elements whose neighbours' whitespace is layout, not text: blocks and the parts of lists and tables.
+// The elements whose neighbours' whitespace is layout, not text: blocks and the parts of lists and tables, and a comment among them.
 const STRUCTURE = new Set(['address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'dd', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'ul']);
-const layout = (n) => !n || (n.nodeType === 1 && STRUCTURE.has(n.localName));
+const layout = (n) => !n || n.nodeType === 8 || (n.nodeType === 1 && STRUCTURE.has(n.localName));
 // Layout whitespace is HTML's own (space, tab, line ends); a no-break space or an em space is text.
 const LAYOUT = /^[ \t\n\r\f]+$/;
 
-/** A copy of an element, its count left out (`uncounted`), without the whitespace between its blocks, which mdast-util-to-hast writes as line ends and an editor's serializer need not write at all: what a container's read-back compares. Whitespace with no element beside it (a cell's or a paragraph's whole text) is kept: it is content. */
+/** An element without the line end mdast-util-to-hast puts after each `br`, which is the break's own and which an editor's serializer need not write. Takes it off in place. */
+export function unbroken(el) {
+  for (const br of el.querySelectorAll?.('br') ?? []) if (br.nextSibling?.nodeType === 3) br.nextSibling.data = br.nextSibling.data.replace(/^\n/, '');
+  return el;
+}
+
+/** A copy of an element, its count left out (`uncounted`), without the line ends of its breaks (`unbroken`) and the whitespace between its blocks, which mdast-util-to-hast writes as line ends and an editor's serializer need not write at all: what a read-back compares. Whitespace with no element beside it (a cell's or a paragraph's whole text) is kept: it is content. */
 export function bare(el) {
-  const copy = uncounted(el).cloneNode(true);
+  const copy = unbroken(uncounted(el).cloneNode(true));
   copy.normalize?.();
   // A preformatted block's whitespace is its text.
   (function walk(p) {
     if (p.localName === 'pre') return;
     for (const c of [...p.childNodes]) {
       if (c.nodeType === 3 && LAYOUT.test(c.data) && STRUCTURE.has(p.localName) && (c.previousSibling || c.nextSibling) && layout(c.previousSibling) && layout(c.nextSibling)) c.remove();
+      // So is the line end after a tight item's text, before its sublist.
+      else if (c.nodeType === 3 && p.localName === 'li' && c.nextSibling && layout(c.nextSibling)) { c.data = c.data.replace(/\n$/, ''); if (!c.data) c.remove(); }
       else if (c.nodeType === 1) walk(c);
     }
   })(copy);

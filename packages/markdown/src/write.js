@@ -1,6 +1,7 @@
-// The stenographers' write (the studio's notes/markdown-plan.md, "Stenographers" and "Escalation"): a node's new bytes, written over its old transcript in the author's style. A stenographer reads a node as the HTML it means (the schema's document serializer's element), never by a ProseMirror type name, and its old slice re-parsed alone, with the file's definitions after it so a reference resolves as it did in the file. Every node that still means what its old bytes meant keeps them; only typed text is escaped, and only for what it could be misread as. A stenographer that cannot write its node answers null, and its parent writes it: the list for an item, the flow for a list; the last step is the lane change, the node written as raw HTML.
+// The stenographers' write: a node's new bytes over its old ones, in the author's style. A stenographer reads a node as the HTML it means, never by an editor's type name, and its old slice parsed alone with the file's definitions. Every node that still means what its old bytes meant keeps them; only typed text is escaped, and only for what it could be misread as. A stenographer that cannot write its node answers null and its parent writes it, at the last as raw HTML (the lane change).
 import { parseMarkdown } from './parse.js';
-import { domOf, means, bare } from './html.js';
+import { domOf, means, bare, uncounted, unbroken } from './html.js';
+import { partners } from './flow.js';
 import { list, item } from './list.js';
 import { figure, escAlt } from './figure.js';
 import { table } from './table.js';
@@ -23,32 +24,22 @@ export const sliceOf = (ctx, n) => span(ctx, start(n), end(n));
  * @returns {string | null} null when the node refuses, for its parent to write
  */
 export function writeNode(el, old, opts) {
-  // Written in the author's style first (a reference by its label, a new emphasis in the block's character); where that does not read back, once more plainly (a reference inline, the asterisk), so the style never costs a node its Markdown.
-  if (plain) return attempt(el, old, opts);
-  const out = attempt(el, old, opts);
-  if (out != null) return out;
-  plain = true;
-  try { return attempt(el, old, opts); } finally { plain = false; }
+  // Written in the author's style first (a reference by its label, a new emphasis in the block's character); where that does not read back, once more plainly (a reference inline, the asterisk), so the style never costs a node its Markdown. Inside another node `opts` is that one's context.
+  return attempt(el, old, opts) ?? (opts?.plain ? null : attempt(el, old, { ...opts, plain: true }));
 }
-let plain = false;
-function attempt(el, old, { force = false } = {}) {
+function attempt(el, old, { force = false, plain = false, marks } = {}) {
   const { body, prefixes } = dedent(old.text, old.column);
   let md = parseMarkdown(body, old.markdown, old.defs).children[0];
   if (el.localName === 'li') md = md?.type === 'list' ? md.children[0] : null;
   if (!md || start(md) !== 0) return null;
-  el = el.cloneNode(true);
+  el = unbroken(el.cloneNode(true));
   el.normalize();
-  const outer = marks;
-  marks = plain ? {} : { ...outer, ...marksOf(md, body) };
-  try {
-    const out = block(el, md, { src: body, force, defs: old.defs, markdown: old.markdown });
-    return out == null ? null : reindent(out, prefixes, old.column);
-  } finally { marks = outer; }
+  const out = block(el, md, { src: body, force, plain, marks: plain ? {} : { ...marks, ...marksOf(md, body) }, defs: old.defs, markdown: old.markdown });
+  return out == null ? null : reindent(out, prefixes, old.column);
 }
 
-// The emphasis characters of the block being written, for an emphasis with no old bytes of its own (`fresh`): the first of each kind the block holds, the asterisk where it holds none. A block written inside another (an item of a list) keeps the outer block's where it has none itself.
+// The emphasis characters of the block being written, for an emphasis with no old bytes of its own (`fresh`, by the context's `marks`): the first of each kind the block holds, the asterisk where it holds none. A block written inside another (an item of a list) keeps the outer block's where it has none itself.
 // ponytail: the block's, not the file's: a paragraph with no emphasis in a file of underscores still takes the asterisk; the caller would have to say the file's.
-let marks = {};
 function marksOf(md, src) {
   const found = {};
   (function walk(n) {
@@ -60,29 +51,41 @@ function marksOf(md, src) {
 // An underscore opens and closes only at a word's edge (CommonMark's flanking rule), so it is written only where the edge is plain: nothing, white space or punctuation on each side, in text, and never against its own parent's delimiter (`____a__ b__` reads, and nobody reads it). Beside anything else (a letter, a mark that joins, another element) the asterisk is written, which reads wherever emphasis can.
 const plainEdge = (n, sib, re) => (sib ? sib.nodeType === 3 && re.test(sib.data) : !WRAPS[n.parentNode?.localName]);
 const edge = (n) => plainEdge(n, n.previousSibling, /[\s\p{P}\p{S}]$/u) && plainEdge(n, n.nextSibling, /^[\s\p{P}\p{S}]/u);
-const mark = (n, kind) => (marks[kind] === '_' && edge(n) ? '_' : '*');
+const mark = (n, kind, ctx) => (ctx?.marks?.[kind] === '_' && edge(n) ? '_' : '*');
 
-// The parent's prefix on each line after the first (the indent of a list item's content), taken off so the node is written at column 0 and put back after. ponytail: spaces only; a tab or a `> ` prefix waits for round 3 (blockquote).
+// The parent's prefix on each line after the first (the indent of a list item's content), taken off so the node is written at column 0 and put back after; from a list's item that stands further left on, only what that item stands behind. ponytail: spaces only: a block indented by tabs is written over as if it stood at the margin, and changes lane where that does not read back.
 function dedent(text, column) {
   const lines = text.split('\n');
   const prefixes = [''];
   for (let i = 1; i < lines.length; i++) {
-    const k = Math.min(column, /^ */.exec(lines[i])[0].length);
+    const [, { length }, item] = /^( *)((?:[-*+]|\d{1,9}[.)])(?!\S))?/.exec(lines[i]), k = Math.min(column, length);
+    if (item) column = k;
     prefixes.push(lines[i].slice(0, k));
     lines[i] = lines[i].slice(k);
   }
   return { body: lines.join('\n'), prefixes };
 }
-// Each line takes back its old prefix while the node has as many lines as it had (a lazy line keeps its shorter one); once the count changed, the old prefixes no longer belong to the lines at their index, and every line that is not blank takes the column.
+
+/** A line with nothing on it, whichever line end the file has. */
+export const empty = (line) => line === '' || line === '\r';
+
+// Each line takes back its old prefix while the node has as many lines as it had (a lazy line keeps its shorter one); once the count changed, or the lines moved, the old prefixes no longer belong to the lines at their index, and every line that is not empty takes the column.
 const reindent = (text, prefixes, column) => {
   const lines = text.split('\n');
-  const same = lines.length === prefixes.length;
-  return lines.map((line, i) => (i === 0 ? line : (same ? prefixes[i] : line ? ' '.repeat(column) : '') + line)).join('\n');
+  const put = (prefix) => lines.map((line, i) => (i ? prefix(line, i) : '') + line).join('\n');
+  const own = lines.length === prefixes.length ? put((_, i) => prefixes[i]) : null;
+  return own != null && dedent(own, column).body === text ? own : put((line) => (empty(line) ? '' : ' '.repeat(column)));
 };
+
+/** A block's bytes at another column: its first line stands where it is put, the others move with it. */
+export const shift = (bytes, was, now) => (was === now ? bytes : dedent(bytes, was).body.split('\n').map((l, i) => (i && !empty(l) ? ' '.repeat(now) + l : l)).join('\n'));
 
 function block(el, md, ctx) {
   const tag = el.localName;
   if (!ctx.force && means(el, md)) return sliceOf(ctx, md);
+  // A block with nothing in it has no bytes to write in: what is typed goes over a stock one of its kind, an item behind its own marker.
+  const stock = md.children?.length === 0 && (tag === 'li' ? `${sliceOf(ctx, md).trimEnd()} x` : STOCK[tag]);
+  if (stock) return writeNode(el, { text: stock, column: 0, defs: ctx.defs, markdown: ctx.markdown }, ctx);
   if (tag === 'p' && md.type === 'paragraph') return paragraph(el, md, ctx);
   if (/^h[1-6]$/.test(tag) && md.type === 'heading') return heading(el, md, ctx);
   if ((tag === 'ul' || tag === 'ol') && md.type === 'list') return list(el, md, ctx);
@@ -103,7 +106,7 @@ export function readBack(out, ctx) {
   return { md, dom: md && domOf(md).find((d) => d.nodeType === 1) };
 }
 
-// A textblock's bytes are read back before they are given. Bytes that do not mean the node are written once more with every colon of the touched text escaped (the plain parse reads `:name` as a directive unless a colon follows it, so escaping one colon can make the name before it one), and refused after that.
+// A textblock's bytes are read back before they are given. Bytes that do not mean the node are written once more, strictly, and refused after that: every colon of the touched text is escaped (the plain parse reads `:name` as a directive unless a colon follows it, so escaping one colon can make the name before it one), and what would open a block at a paragraph's start.
 export function checked(el, ctx, write) {
   for (const strict of [false, true]) {
     const out = write({ ...ctx, strict });
@@ -115,8 +118,10 @@ export function checked(el, ctx, write) {
 
 function paragraph(el, md, ctx) {
   const kids = md.children;
-  if (!kids.length) return null;
-  return checked(el, ctx, (c) => span(c, start(md), start(kids[0])) + edges(inline([...el.childNodes], kids, c)) + span(c, end(kids.at(-1)), end(md)));
+  return checked(el, ctx, (c) => {
+    const content = inline([...el.childNodes], kids, c);
+    return span(c, start(md), start(kids[0])) + edges(c.strict ? opener(content) : content) + span(c, end(kids.at(-1)), end(md));
+  });
 }
 
 // A space at a textblock's edge, which Markdown strips, written as its character reference so it stays (Enter just before a space leaves one at the new paragraph's start).
@@ -126,10 +131,10 @@ function heading(el, md, ctx) {
   const level = Number(el.localName[1]);
   const kids = md.children;
   const atx = /^ {0,3}#/.test(sliceOf(ctx, md));
-  if (!kids.length) return atx ? sliceOf(ctx, md).replace(/#+/, '#'.repeat(level)) : null;
   const head = span(ctx, start(md), start(kids[0]));
   const tail = span(ctx, end(kids.at(-1)), end(md));
   return checked(el, ctx, (c) => {
+    if (!el.childNodes.length) return '#'.repeat(level);
     const content = edges(inline([...el.childNodes], kids, c));
     if (atx) return head.replace(/#+/, '#'.repeat(level)) + content + tail;
     if (level === md.depth) return head + content + tail;
@@ -139,7 +144,7 @@ function heading(el, md, ctx) {
   });
 }
 
-// A fenced code block keeps its fence lines and writes its new body; its language, when it changed, is the opening fence's first word. An indented block, or a body with a line that would close the fence, refuses.
+// A fenced code block keeps its fence lines and writes its new body; its language, when it changed, is the opening fence's first word. An indented block, a body with a line that would close the fence, or an attribute a fence cannot carry, refuses.
 function code(el, md, ctx) {
   const lines = sliceOf(ctx, md).split('\n');
   const fence = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(lines[0]);
@@ -153,63 +158,58 @@ function code(el, md, ctx) {
   let open = lines[0];
   if (was !== (md.lang ?? '')) open = `${fence[1]}${fence[2]}${was}${md.meta ? ` ${md.meta}` : ''}`;
   const close = lines.length > 1 && closes.test(lines.at(-1)) ? `\n${lines.at(-1)}` : '';
-  return `${open}\n${body}${close}`;
+  return checked(el, ctx, () => `${open}\n${body}${close}`);
 }
 
 // ---- inline content ----
 
 // Written plainly, a reference (`[text][label]`, `![alt][label]`) is written inline.
-const inlined = (o) => plain && (o.type === 'linkReference' || o.type === 'imageReference');
-const same = (n, o, ctx) => !ctx.force && !inlined(o) && means(n, o);
+const inlined = (o, ctx) => ctx.plain && (o.type === 'linkReference' || o.type === 'imageReference');
 
-/** The bytes of new inline content over the old: the nodes that still mean what they meant keep their bytes, the rest are paired with the old in order and written in their style, or written fresh. */
+/** The bytes of new inline content over the old: the nodes that still mean what they meant keep their bytes, the rest are written in the style of the old ones they stand for, or fresh; between two that still follow each other what stood there stays (the next line's indent after a break). */
 export function inline(nodes, kids, ctx) {
-  const n = nodes.length, m = kids.length;
-  let i = 0;
-  while (i < n && i < m && same(nodes[i], kids[i], ctx)) i++;
-  let j = 0;
-  while (j < n - i && j < m - i && same(nodes[n - 1 - j], kids[m - 1 - j], ctx)) j++;
-  const from = start(kids[0]), to = end(kids[m - 1]);
-  const midFrom = i < m ? start(kids[i]) : to;
-  const midTo = j ? start(kids[m - j]) : to;
-  const nMid = nodes.slice(i, n - j), oMid = kids.slice(i, m - j);
-  const mid = nMid.length === oMid.length ? nMid.map((x, k) => pair(x, oMid[k], ctx)).join('') : nMid.map((x) => fresh(x)).join('');
-  return span(ctx, from, midFrom) + mid + span(ctx, midTo, to);
+  const drawn = (o) => { const dom = domOf(o).filter((d) => o.type === 'text' || d.nodeType !== 3 || /\S/.test(d.data)); return dom.length === 1 ? uncounted(dom[0]) : null; };
+  const pairs = partners(nodes.map(uncounted), kids.map((o) => (ctx.force || inlined(o, ctx) ? null : drawn(o))));
+  return nodes.map((n, i) => {
+    const { j, same } = pairs[i];
+    if (j < 0) return fresh(n, ctx);
+    return (i && j && pairs[i - 1].j === j - 1 ? span(ctx, end(kids[j - 1]), start(kids[j])) : '') + (same ? sliceOf(ctx, kids[j]) : pair(n, kids[j], ctx));
+  }).join('');
 }
 
 const WRAPS = { em: 'emphasis', strong: 'strong', del: 'delete' };
 
 function pair(n, o, ctx) {
-  if (inlined(o)) return fresh(n);
+  if (inlined(o, ctx)) return fresh(n, ctx);
   const notation = pairDialect(n, o, ctx);
   if (notation !== undefined) return notation;
-  if (n.nodeType === 3) return o.type === 'text' ? text(n.data, o, ctx) : fresh(n);
-  if (n.nodeType !== 1) return fresh(n);
+  if (n.nodeType === 3) return o.type === 'text' ? text(n.data, o, ctx) : fresh(n, ctx);
+  if (n.nodeType !== 1) return fresh(n, ctx);
   const tag = n.localName;
   // A text directive keeps its name, label brackets and attributes; its label is inline content like any other.
   if (tag === 'span' && o.type === 'textDirective') {
-    if (!o.children.length) return n.childNodes.length ? fresh(n) : sliceOf(ctx, o);
+    if (!o.children.length) return n.childNodes.length ? fresh(n, ctx) : sliceOf(ctx, o);
     return span(ctx, start(o), start(o.children[0])) + inline([...n.childNodes], o.children, ctx) + span(ctx, end(o.children.at(-1)), end(o));
   }
   const wraps = (WRAPS[tag] === o.type || (tag === 'a' && (o.type === 'link' || o.type === 'linkReference'))) && o.children?.length;
   if (wraps) {
     const close = span(ctx, end(o.children.at(-1)), end(o));
     // A reference with no label of its own (`[text]`, `[text][]`) and an address name their target by their text: with other bytes it would be another, so they are written inline.
-    if (tag === 'a' && (o.type === 'link' ? sliceOf(ctx, o)[0] !== '[' : o.referenceType !== 'full') && inline([...n.childNodes], o.children, ctx) !== span(ctx, start(o.children[0]), end(o.children.at(-1)))) return fresh(n);
+    if (tag === 'a' && (o.type === 'link' ? sliceOf(ctx, o)[0] !== '[' : o.referenceType !== 'full') && inline([...n.childNodes], o.children, ctx) !== span(ctx, start(o.children[0]), end(o.children.at(-1)))) return fresh(n, ctx);
     if (tag === 'a' && !sameTarget(n, o)) {
-      if (o.type !== 'link' || sliceOf(ctx, o)[0] !== '[') return fresh(n);
+      if (o.type !== 'link' || sliceOf(ctx, o)[0] !== '[') return fresh(n, ctx);
       return `${span(ctx, start(o), start(o.children[0]))}${inline([...n.childNodes], o.children, ctx)}](${target(n)})`;
     }
     return span(ctx, start(o), start(o.children[0])) + inline([...n.childNodes], o.children, ctx) + close;
   }
-  if (tag === 'code' && o.type === 'inlineCode') return n.textContent === o.value ? sliceOf(ctx, o) : fresh(n);
+  if (tag === 'code' && o.type === 'inlineCode') return n.textContent === o.value ? sliceOf(ctx, o) : fresh(n, ctx);
   if (tag === 'br' && o.type === 'break') return sliceOf(ctx, o);
   // A footnote reference's text is its number, which the document counts: anything else typed into it is not Markdown's to say.
-  if (tag === 'sup' && o.type === 'footnoteReference') return sameTarget(n.querySelector('a') ?? n, o) && /^\d+$/.test(n.textContent) ? sliceOf(ctx, o) : fresh(n);
+  if (tag === 'sup' && o.type === 'footnoteReference') return sameTarget(n.querySelector('a') ?? n, o) && /^\d+$/.test(n.textContent) ? sliceOf(ctx, o) : fresh(n, ctx);
   // An image's brackets hold its alternative text, and a label of its own stands after them.
   const alt = tag === 'img' && o.referenceType === 'full' ? n.getAttribute('alt') : null;
   if (alt != null && means(n, { ...o, alt })) return `![${escAlt(alt)}]${/\[(?:\\[^]|[^\\[\]])*\]$/.exec(sliceOf(ctx, o))[0]}`;
-  return means(n, o) ? sliceOf(ctx, o) : fresh(n);
+  return means(n, o) ? sliceOf(ctx, o) : fresh(n, ctx);
 }
 
 // A link's (or a footnote reference's) target as the HTML says it, against what the old node meant.
@@ -249,40 +249,30 @@ export function escape(s, lineStart) {
 // What would open a block at a line's start (a heading, a quote, a list item), escaped.
 const opener = (t) => t.replace(/^( {0,3})([#>+-])/, '$1\\$2').replace(/^( {0,3}\d+)([.)])/, '$1\\$2');
 
+// The least of each block Markdown can write anew, for one with no old bytes to be written over.
+const STOCK = { p: 'x', h1: '# x', h2: '# x', h3: '# x', h4: '# x', h5: '# x', h6: '# x', ul: '- x', ol: '1. x', blockquote: '> x', pre: '```\nx\n```', hr: '***' };
+export const stocked = (el, ctx) => (STOCK[el.localName] ? writeNode(el, { text: STOCK[el.localName], column: 0, defs: ctx.defs, markdown: ctx.markdown }, ctx) : null);
+
+/** A block as raw HTML, the lane change: a blank line in it, which would end it, is written as a character reference, but in an element Markdown reads up to its closing tag. */
+export const raw = (el) => (el.nodeType === 8 ? `<!--${el.data}-->` : /^(pre|script|style|textarea)$/.test(el.localName) ? el.outerHTML : el.outerHTML.replace(/\n(?=[ \t\r]*\n)/g, '&#10;'));
+
 /**
- * A block written with no old bytes (a paragraph Enter made, a block inserted): a paragraph or a heading in Markdown's own syntax, read back before it is given; anything else, or what does not read back, as raw HTML (the lane change).
+ * A block written with no old bytes (a paragraph Enter made, a block inserted): a paragraph, a heading, a list, a quote, a fence or a rule in Markdown's own syntax, read back before it is given; anything else, or what does not read back, as raw HTML.
  * @param {Element} el the block as the HTML it means
  * @param {{ defs?: string, markdown?: import('./parse.js').Markdown }} [file] the file's definitions and Markdown options, for the read-back
  */
-export function writeFresh(el, { defs, markdown } = {}) {
-  if (el.nodeType === 8) return `<!--${el.data}-->`;
-  const tag = el.localName;
-  const inner = () => edges(opener([...el.childNodes].map(fresh).join('')));
-  // In the block's emphasis character first, then with the asterisk (inside a `writeNode`, `marks` holds its block's).
-  const kept = marks;
-  try {
-    for (const m of kept.emphasis === '_' || kept.strong === '_' ? [kept, {}] : [kept]) {
-      marks = m;
-      const out = tag === 'p' ? inner() : /^h[1-6]$/.test(tag) ? `${'#'.repeat(Number(tag[1]))} ${inner()}` : null;
-      if (!out) break;
-      const md = parseMarkdown(out, markdown, defs).children[0];
-      if (md && means(el, md)) return out;
-    }
-  } finally { marks = kept; }
-  return el.outerHTML;
-}
+export const writeFresh = (el, file = {}) => stocked(el, file) ?? raw(el);
 
 /** An inline node written with no old bytes to keep: Markdown's own syntax where it has one, raw HTML where it has none (the lane change). */
-export function fresh(n) {
-  // The line end mdast-util-to-hast puts after a `br` is the break's own, which `\` and a line end already write.
-  if (n.nodeType === 3) return escape(n.previousSibling?.localName === 'br' ? n.data.replace(/^\n/, '') : n.data, false);
+export function fresh(n, ctx) {
+  if (n.nodeType === 3) return escape(n.data, false);
   if (n.nodeType !== 1) return '';
-  const notation = freshDialect(n);
+  const notation = freshDialect(n, ctx);
   if (notation !== undefined) return notation;
-  const inner = () => [...n.childNodes].map(fresh).join('');
+  const inner = () => [...n.childNodes].map((c) => fresh(c, ctx)).join('');
   switch (n.localName) {
-    case 'em': { const m = mark(n, 'emphasis'); return `${m}${inner()}${m}`; }
-    case 'strong': { const m = mark(n, 'strong').repeat(2); return `${m}${inner()}${m}`; }
+    case 'em': { const m = mark(n, 'emphasis', ctx); return `${m}${inner()}${m}`; }
+    case 'strong': { const m = mark(n, 'strong', ctx).repeat(2); return `${m}${inner()}${m}`; }
     case 'del': return `~~${inner()}~~`;
     case 'a': return n.hasAttribute('href') && n.attributes.length <= 2 ? `[${inner()}](${target(n)})` : n.outerHTML;
     case 'br': return '\\\n';

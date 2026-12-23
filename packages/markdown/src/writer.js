@@ -1,6 +1,8 @@
 // The contract's writer for Markdown. A path is a JSON Pointer over the heading outline: each step a heading's plain text, escaped as RFC 6901 does, a repeated sibling heading's step suffixed `@n`, and a heading whose own text ends in `@` and digits suffixed `@1` even when first, so a step's last `@n` is always its ordinal; the empty path is the preamble. A path addresses a section's own run: its heading line and the blocks after it, up to the next heading of any rank, so no two paths share a byte. The value is the run's blocks (`writeRun`), which the stenographers write over the run's bytes. Only `set`: a structural edit is a new value for a run too (a heading deleted is its run without it, a section deleted its run set to nothing). Bytes are counted here and nowhere else: the rest works in string positions.
 import { parseMarkdown } from './parse.js';
 import { writeFlow } from './flow.js';
+import { means } from './html.js';
+import { start, end } from './write.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -20,28 +22,31 @@ export const step = (text) => text.replace(/\s+/g, ' ').trim().replace(/~/g, '~0
  * @returns {{ runs: Map<string, { from: number, to: number, blocks: object[] }>, siblings: Map<string, number> }} the runs, and how many siblings share each parent and text (for `shifted`)
  */
 export function outline(tree, text) {
-  const top = tree.children;
-  const yaml = top[0]?.type === 'yaml' ? top[0] : null;
-  const headings = top.filter((n) => n.type === 'heading');
-  const runs = new Map(), siblings = new Map();
-  const blocksIn = (from, to) => top.filter((n) => !gap(n) && n.position.start.offset >= from && n.position.start.offset < to);
-  const first = headings[0]?.position.start.offset ?? text.length;
-  const preamble = yaml ? yaml.position.end.offset : 0;
-  runs.set('', { from: preamble, to: first, blocks: blocksIn(preamble, first) });
-  const stack = [];
-  headings.forEach((h, i) => {
-    while (stack.length && stack.at(-1).depth >= h.depth) stack.pop();
-    const parent = stack.map((s) => `/${s.step}`).join('');
-    const name = step(plain(h));
-    const key = `${parent}\0${name}`;
-    const n = (siblings.get(key) ?? 0) + 1;
-    siblings.set(key, n);
-    const own = n > 1 || /@\d+$/.test(name) ? `${name}@${n}` : name;
-    stack.push({ depth: h.depth, step: own });
-    const from = h.position.start.offset, to = headings[i + 1]?.position.start.offset ?? text.length;
-    runs.set(`${parent}/${own}`, { from, to, blocks: blocksIn(from, to), heading: true });
-  });
+  const runs = new Map(), siblings = new Map(), stack = [];
+  let run = { from: tree.children[0]?.type === 'yaml' ? end(tree.children[0]) : 0, to: text.length, blocks: [] };
+  runs.set('', run);
+  for (const n of tree.children) {
+    if (n.type === 'heading') {
+      while (stack.length && stack.at(-1).depth >= n.depth) stack.pop();
+      const parent = stack.at(-1)?.path ?? '', name = step(plain(n)), key = `${parent}\0${name}`, count = (siblings.get(key) ?? 0) + 1;
+      siblings.set(key, count);
+      const path = `${parent}/${count > 1 || /@\d+$/.test(name) ? `${name}@${count}` : name}`;
+      stack.push({ depth: n.depth, path });
+      run.to = start(n);
+      run = { from: run.to, to: text.length, blocks: [], heading: true };
+      runs.set(path, run);
+    }
+    if (!gap(n)) run.blocks.push(n);
+  }
   return { runs, siblings };
+}
+
+// A value's entry: its one element, or null where it holds anything but one, white space aside.
+function elementOf(html) {
+  const t = globalThis.document.createElement('template');
+  t.innerHTML = html;
+  const [el, more] = [...t.content.childNodes].filter((n) => n.nodeType !== 3 || /\S/.test(n.data));
+  return el?.nodeType === 1 && !more ? el : null;
 }
 
 /**
@@ -53,16 +58,12 @@ export function outline(tree, text) {
  * @returns {{ text: string, spans: [number, number][] }} the run's bytes, and each value block's span in them
  */
 export function writeRun(text, run, value, file) {
-  // A run without blocks is written with none: its comments and its wrapper's lines are nobody's to delete.
-  if (!value.length) return { text: run.blocks.length ? '' : text.slice(run.from, run.to), spans: [] };
   const olds = run.blocks.map((b) => [b.position.start.offset, b.position.end.offset]);
   const bytes = olds.map((span) => text.slice(...span));
-  const holder = globalThis.document.createElement('template');
   const used = new Set();
   let next = 0;
   const blocks = value.map(([html, was, same, prior = null, keep = false]) => {
-    holder.innerHTML = html;
-    const el = holder.content.firstElementChild;
+    const el = elementOf(html);
     let j = -1;
     if (was != null) {
       j = bytes.findIndex((b, k) => k >= next && !used.has(k) && b === was);
@@ -70,15 +71,12 @@ export function writeRun(text, run, value, file) {
       if (j < 0) for (let k = next; k < olds.length; k++) if (!used.has(k) && sameKind(el, run.blocks[k])) { j = k; break; }
     }
     if (j >= 0) { used.add(j); next = j + 1; }
-    return { el, j, same: j >= 0 && same && bytes[j] === was, bytes: keep && prior != null ? prior : null, over: prior };
+    return { el, j, same: j >= 0 && same && bytes[j] === was, bytes: keep && prior != null ? prior : null, over: prior, firm: j >= 0 && sameKind(el, run.blocks[j]) };
   });
-  const out = writeFlow(blocks, { text, spans: olds, from: run.from, to: run.to }, file);
-  // A section's run that lost its heading and now begins with a list puts that list next to whatever ends the run before, which this run cannot see: the run before may be staged too, and Provenance writes the two independently. So it always opens with an empty comment, which keeps two lists apart as the flow does; at worst a comment where none was needed, never two lists read as one.
-  if (run.heading && /^[uo]l$/.test(blocks[0].el.localName)) {
-    const sep = '<!-- -->\n\n';
-    return { text: sep + out.text, spans: out.spans.map(([a, b]) => [a + sep.length, b + sep.length]) };
-  }
-  return out;
+  const out = writeFlow(blocks, { text, spans: olds, from: run.from, to: run.to, section: run.heading }, file);
+  // A rule left first in the file would open frontmatter, so a line end goes before it.
+  if (run.from || !out.text.startsWith('---') || text.startsWith('---')) return out;
+  return { text: `\n${out.text}`, spans: out.spans.map(([a, b]) => [a + 1, b + 1]) };
 }
 const KIND = { paragraph: 'p', code: 'pre', blockquote: 'blockquote', table: 'table', thematicBreak: 'hr' };
 const sameKind = (el, md) => {
@@ -93,7 +91,7 @@ const pointer = (path) => {
   return path === '' || (path.startsWith('/') && !/~(?![01])/.test(path));
 };
 const refuse = (code, reason) => ({ ok: false, code, reason });
-const wellFormed = (value) => Array.isArray(value) && value.every((b) => Array.isArray(b) && typeof b[0] === 'string' && (b[1] === null || typeof b[1] === 'string') && typeof b[2] === 'boolean' && (b[3] == null || typeof b[3] === 'string') && (b[4] == null || typeof b[4] === 'boolean'));
+const wellFormed = (value) => Array.isArray(value) && value.every((b) => Array.isArray(b) && typeof b[0] === 'string' && (b[1] === null || typeof b[1] === 'string') && typeof b[2] === 'boolean' && (b[3] == null || typeof b[3] === 'string') && (b[4] == null || typeof b[4] === 'boolean') && !!elementOf(b[0]));
 
 // Text as a label is looked for in it: as CommonMark folds one, and the prefix a quote puts inside one that runs over a line end taken for white space.
 const fold = (s) => s.replace(/[\s>]+/g, ' ').replace(/\[ /g, '[').toLowerCase().toUpperCase();
@@ -109,6 +107,54 @@ function definitions(tree) {
   return [...lines].map(([label, line]) => [fold(label), line]);
 }
 
+const inDirective = (n, within = false) => (within && /efinition$/.test(n.type)) || !!n.children?.some((k) => inDirective(k, within || n.type === 'containerDirective'));
+
+// What a node says, wherever it stands: its tree without the positions.
+const said = (n) => JSON.stringify(n, (k, v) => (k === 'position' ? undefined : v));
+
+/**
+ * What the file would say with a run written so, read back: the reason to refuse, or null. Every block outside the run must say what it said, the run's own must be the value's, and no path may come to name another section, but where the section is deleted and a namesake takes its place.
+ * @param {{ text: string, tree: object, runs: Map<string, object>, behind: (piece: string) => string, late: boolean, markdown?: import('./parse.js').Markdown }} file the file as it was opened; `behind`, the definitions a piece of it needs, `late`, whether one of them stands in a directive
+ * @param {object} run
+ * @param {Parameters<typeof writeRun>[2]} value
+ * @param {ReturnType<typeof writeRun>} written
+ */
+function unread({ text, tree, runs, behind, late, markdown }, run, value, { text: out, spans }) {
+  const full = text.slice(0, run.from) + out + text.slice(run.to), grown = out.length - (run.to - run.from);
+  const before = tree.children.filter((n) => start(n) < run.from), after = tree.children.filter((n) => start(n) >= run.to);
+  const was = new Map(run.blocks.map((b) => [text.slice(start(b), end(b)), said(b)]));
+  const stands = (n, now, by) => !!now && start(now) === start(n) + by && said(now) === said(n);
+  // The run's nodes, read with `left` before them and `right` after, and from the line end before those, since a rule first in a text opens frontmatter; null where one of those, or the value, reads otherwise.
+  const read = (left, right) => {
+    const a = left.length < before.length ? text.lastIndexOf('\n', start(left[0]) - 1) : 0, b = right.length < after.length ? end(right.at(-1)) : text.length;
+    const piece = full.slice(a, b + grown), whole = piece.length === full.length;
+    const now = parseMarkdown(piece, markdown, whole ? '' : behind(piece)).children, last = now.length - right.length;
+    if (!left.every((n, i) => stands(n, now[i], -a)) || !right.every((n, i) => stands(n, now[last + i], grown - a))) return null;
+    const mine = now.slice(left.length, last), seen = value.map(() => []);
+    let k = 0;
+    for (const n of mine) {
+      while (k < spans.length && spans[k][1] <= start(n) + a - run.from) k++;
+      const inside = k < spans.length && spans[k][0] <= start(n) + a - run.from;
+      if (inside ? end(n) + a - run.from > spans[k][1] : !gap(n)) return null;
+      if (inside) seen[k].push(n);
+    }
+    // Bytes that stand are the caller's to answer for, as long as they end where they end.
+    return value.every(([html, old, same, prior, keep], i) => (keep && prior != null) || (seen[i].length === 1 && ((same && was.get(old) === said(seen[i][0])) || means(elementOf(html), seen[i][0])))) ? mine : null;
+  };
+  const defined = (nodes) => definitions({ children: nodes }).join('\n');
+  // The block on either side is enough, unless what the file defines changed, or it holds a definition in a directive, which the parser finds only for what stands below it; or the file begins with a rule or did: a later one can make that frontmatter, and without a later one the parser finds no list or quote below it. Then the whole file is read.
+  const far = late || (tree.children[0]?.type !== 'yaml' && (text.startsWith('---') || full.startsWith('---')));
+  let mine = read(before.slice(-1), after.slice(0, 1));
+  if (!mine || far || defined(mine) !== defined(tree.children.slice(before.length, tree.children.length - after.length))) mine = read(before, after);
+  if (!mine) return 'the file would not read back as the section written and the rest as it was';
+  const names = outline({ children: [...before, ...mine, ...after] }, full).runs;
+  for (const [path, r] of value.length ? runs : []) {
+    const heading = names.get(path)?.blocks[0];
+    if (path && heading && heading !== r.blocks[0] && !(r === run && mine.includes(heading))) return `${JSON.stringify(path)} would name another section`;
+  }
+  return null;
+}
+
 /**
  * @param {{ markdown?: import('./parse.js').Markdown, claims?: (location: string) => boolean }} [options]
  */
@@ -122,7 +168,9 @@ export function markdownWriter({ markdown, claims = (location) => /\.md$/i.test(
       const text = whole.replace(/^\uFEFF+/, ''), mark = 3 * (whole.length - text.length);
       const tree = parseMarkdown(text, markdown);
       const { runs, siblings } = outline(tree, text);
-      const defs = definitions(tree);
+      const defs = definitions(tree), late = inDirective(tree);
+      // The definitions a piece of the file needs behind it: those whose label occurs in it.
+      const behind = (piece) => { const here = fold(piece); return defs.filter(([label]) => here.includes(label)).map(([, line]) => line).join('\n\n'); };
       const byte = (i) => mark + encoder.encode(text.slice(0, i)).length;
       const opened = {
         siblings,
@@ -137,25 +185,25 @@ export function markdownWriter({ markdown, claims = (location) => /\.md$/i.test(
           const run = runs.get(path);
           if (!run) return refuse('edit-target-absent', `no section at ${JSON.stringify(path)}`);
           if (!wellFormed(value)) return refuse('edit-unrepresentable', 'the value of a section is its blocks, each [html, its bytes at the base or null, unchanged, its prior bytes or null, whether they stand]');
-          // Every stenographer parses its piece with the definitions behind it, so only those whose label occurs in the blocks go along; a label the edit itself made is seen in what it wrote, which is then written again.
+          // Every stenographer parses its piece with the definitions behind it; a label the edit itself made is seen in what it wrote, which is then written again.
           let pool = [...run.blocks.map((b) => text.slice(b.position.start.offset, b.position.end.offset)), value].join('\n');
-          const near = () => { const here = fold(pool); return defs.filter(([label]) => here.includes(label)).map(([, line]) => line).join('\n\n'); };
-          let out, behind = near();
-          for (let last; last !== behind; behind = near()) {
-            const written = writeRun(text, run, value, { defs: last = behind, markdown });
-            out = written.text;
-            pool += written.spans.map((s) => out.slice(...s)).join('\n');
+          let written, needed = behind(pool);
+          for (let last; last !== needed; needed = behind(pool)) {
+            written = writeRun(text, run, value, { defs: last = needed, markdown });
+            pool += written.spans.map((s) => written.text.slice(...s)).join('\n');
           }
-          if (!out.isWellFormed()) return refuse('edit-unrepresentable', 'the value holds a lone surrogate, which UTF-8 does not write');
-          return { ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(out) } };
+          if (!written.text.isWellFormed()) return refuse('edit-unrepresentable', 'the value holds a lone surrogate, which UTF-8 does not write');
+          const why = unread({ text, tree, runs, behind, late, markdown }, run, value, written);
+          if (why) return refuse('edit-read-back', why);
+          return { ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(written.text) } };
         },
-        // A list along the path changed length when a step with an ordinal names siblings whose count changed.
+        // A list along the path changed length: as many headings no longer share a step's parent and its text.
         shifted(path, newer) {
           let parent = '';
           for (const s of path.split('/').slice(1)) {
             const name = s.replace(/@\d+$/, '');
             const key = `${parent}\0${name}`;
-            if (s !== name && siblings.get(key) !== newer.siblings?.get(key)) return true;
+            if (siblings.get(key) !== newer.siblings?.get(key)) return true;
             parent += `/${s}`;
           }
           return false;
