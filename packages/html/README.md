@@ -21,15 +21,16 @@ One entry, `@stenographers/html/writer`:
 - `means(node)`, `meaningsIn(tag, html)`: what a block means, its HTML as parse5 reads it in its container.
 - `writeRun(text, run, value)`: a run's new bytes over its old.
 
-**Paths.** A JSON Pointer over the containers. The body is `""`. An element with an `id`, whose own children hold
-no text and whose end tag is written, is a container; its step is the id, escaped as RFC 6901 escapes a step, under
-the container it sits in: `/measure`, `/measure/first-room`. So a path names a block by its nearest ancestor with
-an id, and the value says its position there (0km's `proposals/studio.md`, "Addresses", settled 2026-11-03).
+**Paths.** A JSON Pointer over the containers. The body is `""`. An element with an `id`, whose own children hold no
+text, whose end tag is written and whose blocks lie in it as the parser reads them, is a container; its step is the
+id, escaped as RFC 6901 escapes a step, under the container it sits in: `/measure`, `/measure/first-room`. So a path
+names a block by its nearest ancestor with an id, and the value says its position there (0km's `proposals/studio.md`,
+"Addresses", settled 2026-11-03).
 
-**Values.** A container's run, the bytes between its start tag and its end tag, is its blocks: its child elements,
-in order, each `[html, its bytes at the base or null, unchanged]`. A block finds its old block by those bytes; an
+**Values.** A container's run, the bytes between its start tag and its end tag, is its blocks: its child elements, in
+order, each `[html, its bytes at the base or null, unchanged]`. A block finds its old block by those bytes; an
 unchanged one keeps them, whatever HTML the caller reads it as; any other is written as its `html`. A block inserted
-takes its neighbours' indent; a block deleted takes the gap before it. What lies between blocks (white space,
+takes its neighbours' indent; a block deleted takes the white space before it. What lies between blocks (white space,
 comments, `<script>`, `<style>`, `<template>`) is the gaps', and stays.
 
 **Data blocks.** One gap element has a path of its own: a `<script>` with an `id` whose `type` ends in `json`, HTML's
@@ -41,8 +42,8 @@ caller serializes the JSON; text that would end the element early (`</script` in
 `edit-read-back`, and the JSON way around it is to write `</` as `<\/`, which means the same.
 
 **Refusals.** The shared codes. A value whose blocks would not read back as themselves in their container (a
-`<td>` in a body, two paragraphs given as one), or a data block's text that would not read back whole, is
-`edit-read-back`.
+`<td>` in a body, two paragraphs given as one), or would change what stands outside them (an end tag too many, a
+`<b>` left open), or a data block's text that would not read back whole, is `edit-read-back`.
 
 ## What it does not do
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 — unreleased
+
+- **Breaking: a container is only an element whose blocks lie in it, in order, as the parser reads them.** Any other is a block of its parent, and what it holds has a path without its step: a table whose `<tbody>` or `<tr>` is not written, an element that holds a `<b>` left open in one of its paragraphs, a table with content the parser moves out of it. Such a page made `open` or `write` throw, or was written back wrong.
+- **Breaking: a `<template>`, a `<style>` and a `<script>` that holds no data have no path**, though one with an `id` was listed; nor has a body with content after its `</body>`.
+- **Breaking: a write that changes anything outside its blocks is refused** as `edit-read-back`: an end tag too many that closes the container early, a `<b>` or a comment left open that runs on into the next section, or that swallows a comment, a script or a data block between two blocks. A leak already in the file is mended on the container above.
+- **A page that leaves end tags out is written back as it was.** The last block of a body ended with the file, so any write to the body doubled `</body></html>`.
+- **A byte order mark is counted**, where every edit landed three bytes early; `outline` reads a text that still holds one.
+- **Half a surrogate pair is refused** as `edit-unrepresentable`, in a block and in a data block; it was written as U+FFFD.
+- **An array with a hole is not a value** and throws a `TypeError`.
+- **A page nested more than 1,000 elements deep has no paths**; one some thousands deep made `open` throw.
+- **White space follows the author more closely.** A block inserted between blocks written side by side gets no line break of its own, so a list that leaves out `</li>` takes a new item, where most were refused; a block deleted takes the white space before it only where the next has its own.
+- **`writeRun` matches blocks in one pass**: 16,000 turned round took seconds and take milliseconds. Among blocks with the same bytes, an entry after one moved back may take another of them than before.
+- **A data block is read back in its own tag, not the page**: 0.1 ms on a 190 kB page, where it was 11. A container's write costs a quarter to a half more, for the comparison of what stands around it.
+- `outline`'s runs carry their element, `node`. The package needs `Map.groupBy` and `isWellFormed`: Node 22, or a browser of 2024.
+
 ## 0.2.0 — 2026-11-08
 
 - **Data blocks.** A `<script>` with an `id` whose `type` ends in `json` has a path of its own, its id under the
