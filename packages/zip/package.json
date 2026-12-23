@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/zip",
   "version": "0.3.0",
-  "description": "Read a zip (a BCF file, a .bcfzip) into plain data from its central directory, each entry checked against its local header, and give one entry's bytes, inflated by the platform's DecompressionStream and checked against its CRC-32, never more than it declares. Every entry's byte ranges kept, so a later version writes one entry over its old bytes. A writer for Provenance, by shape, that writes nothing yet; and pack, a plain function that writes a new zip of names and bytes, deflated by the platform's CompressionStream where that is smaller.",
+  "description": "Read a zip (a BCF file, a .bcfzip) into plain data from its central directory, each entry checked against its local header, and give one entry's bytes, inflated by the platform's DecompressionStream and checked against its CRC-32, never more than it declares. And pack, which writes a zip of names and bytes, deflated by the platform's CompressionStream where that is smaller, and copies as they stand the entries of the zip that was read which nobody edited.",
   "type": "module",
   "exports": {
     "./writer": "./src/writer.js"
@@ -13,9 +13,6 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.js"
-  },
-  "devDependencies": {
-    "@stenographers/stenography": "0.4.0"
   },
   "repository": {
     "type": "git",

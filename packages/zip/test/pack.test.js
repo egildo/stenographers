@@ -136,6 +136,91 @@ print(json.dumps({"bad": z.testzip(), "entries": [[i.filename, i.file_size, i.CR
   }
 });
 
+// An archive as strangers write them: a time, Unix permissions, extra fields and a comment on an entry, data descriptors, names `pack` would not write, data before the zip and a comment after it.
+const strange = zip([
+  { name: 'bcf.version', data: '<Version/>', stamp: 0x5d8a5d2f, attributes: 0o100644 * 2 ** 16, extra: 'UT\x05\0\x01abcd', note: 'an entry\'s comment' },
+  { name: 'a\\..\\è.bcf', data: '<Markup>più</Markup>'.repeat(9), utf8: false, descriptor: true, stamp: 0x5d8a0000 },
+  { name: '../up', data: 'stored', method: 0, descriptor: 'bare' },
+  { name: 'topic/', data: '', attributes: 0x10 },
+  { name: 'markup.bcf', data: '<Markup/>' },
+], { comment: 'c', prefix: 'a stub' });
+/** An entry's bytes in a zip: its span, and its central record without the offset in it. */
+const asItStands = (z, e) => { const c = Buffer.from(z.subarray(e.at.central.from, e.at.central.to)); c.fill(0, 42, 46); return [Buffer.from(z.subarray(e.from, e.to)), c]; };
+
+test('pack, from: an entry with no bytes of its own is copied, its span and its record, and the archive it comes from is not touched', async () => {
+  for (const z of [new Uint8Array(strange), Buffer.from(strange)]) {
+    const old = archive(z).entries, whole = await pack(old, { from: z }), out = archive(whole).entries;
+    assert.deepEqual(out.map((e) => asItStands(whole, e)), old.map((e) => asItStands(z, e)));
+    assert.deepEqual([out[0].from, archive(whole).end.to - archive(whole).end.from], [0, 22]);
+    // One written anew, one left out, one added, the rest in another order.
+    const markup = bytes('<Markup>nuovo</Markup>'), some = await pack([{ ...old[4], bytes: markup }, old[2], { name: 'new/' }, old[0], old[1]], { from: z }), now = archive(some).entries;
+    assert.deepEqual(now.map((e) => e.name), ['markup.bcf', '../up', 'new/', 'bcf.version', old[1].name]);
+    for (const [i, k] of [[1, 2], [3, 0], [4, 1]]) assert.deepEqual(asItStands(some, now[i]), asItStands(z, old[k]));
+    assert.deepEqual([await content(some, now[0]), await content(some, now[4])], [markup, await content(z, old[1])]);
+    some.fill(0); whole.fill(0);
+    assert.deepEqual(new Uint8Array(z), strange);
+  }
+});
+
+test('pack, from: refused, an entry of another archive or under another name, a time for a copy, a name twice, the limit, a `from` that is no zip', async () => {
+  const [version, odd, up, dir, markup] = archive(strange).entries, other = zip([{ name: 'bcf.version', data: '<Version>' }]), x = bytes('x');
+  const refused = (entries, options, kind, reason) => assert.rejects(pack(entries, options), (e) => e.constructor === kind && reason.test(e.message), `${kind.name} ${reason}`);
+  await refused(archive(other).entries, { from: strange }, RangeError, /"bcf.version": not an entry of the archive given as from/);
+  await refused([version], { from: other }, RangeError, /not an entry of the archive/);
+  await refused([{ ...markup, crc: 1 }], { from: strange }, RangeError, /not an entry of the archive/);
+  await refused([{ ...version, name: 'renamed' }], { from: strange }, RangeError, /"renamed": not an entry of the archive/);
+  await refused([{ ...version, modified: new Date() }], { from: strange }, RangeError, /copied, with its own time/);
+  await refused([version, { name: 'bcf.version', bytes: x }], { from: strange }, RangeError, /"bcf.version": a name given twice/);
+  await refused([version, markup], { from: strange, limit: version.size + markup.size - 1 }, RangeError, /"markup.bcf": the entries hold more than/);
+  assert.equal(archive(await pack([version], { from: strange, limit: version.size })).entries.length, 1);
+  // Only what `archive` gave is copied: a bare name says nothing of where it is.
+  await refused([{ name: 'markup.bcf' }], { from: strange }, TypeError, /its bytes are a Uint8Array/);
+  await refused([version], {}, TypeError, /its bytes are a Uint8Array/);
+  await refused([{ ...odd, bytes: x }], { from: strange }, RangeError, /backslash/);
+  await refused([{ ...up, bytes: x }], { from: strange }, RangeError, /"\.\." step/);
+  await refused([version], { from: 'a zip' }, TypeError, /from is a Uint8Array/);
+  await refused([version], { from: x }, SyntaxError, /not a zip/);
+  // A directory archive gave needs no `from`: it is written anew.
+  assert.deepEqual(archive(await pack([dir])).entries.map((e) => [e.name, e.method]), [['topic/', 0]]);
+});
+
+test('pack gives no zip that archive does not read: data at its end that reads as an end record is refused', async () => {
+  // Stored, 22 bytes that name as their comment all that `pack` writes after them.
+  const end = noise(22, random);
+  end.set([0x50, 0x4b, 5, 6]); end.set([46 + 1 + 22, 0], 20);
+  await assert.rejects(pack([{ name: 'z', bytes: end }]), (e) => e instanceof SyntaxError && /two end records/.test(e.message));
+});
+
+test('pack, from, against unzip and zipfile: every official BCF file with one entry written anew and one added, the others with their times, attributes and extra fields', { skip: !unzip && !python && 'neither unzip nor python3 on this system' }, async (t) => {
+  const official = process.env.BCF_OFFICIAL ?? path.resolve(import.meta.dirname, '../../../../bcf-official/Test Cases');
+  const files = fs.existsSync(official) ? fs.readdirSync(official, { recursive: true }).filter((f) => /\.(bcf|bcfzip)$/i.test(f) && !f.split(path.sep).includes('unzipped')).sort().map((f) => path.join(official, f)) : [];
+  const built = path.join(tmp, 'strange.zip');
+  fs.writeFileSync(built, strange);
+  const pairs = [];
+  let copied = 0;
+  for (const [i, f] of [built, ...files].entries()) {
+    const z = fs.readFileSync(f), old = archive(z).entries, k = old.findLastIndex((e) => !e.directory && !/[\\]|\.\./.test(e.name)), g = path.join(tmp, `copied-${i}.zip`);
+    const out = await pack([...old.with(k, { name: old[k].name, bytes: bytes('anew') }), { name: 'added.txt', bytes: bytes('added') }], { from: z });
+    archive(out).entries.slice(0, -1).forEach((e, j) => { if (j !== k) { assert.deepEqual(asItStands(out, e), asItStands(z, old[j]), `${f} ${e.name}`); copied++; } });
+    fs.writeFileSync(g, out);
+    if (unzip) assert.match(execFileSync('unzip', ['-t', g]).toString(), /No errors detected/, f);
+    pairs.push([f, g, k]);
+  }
+  if (python) {
+    const script = `import sys, json, zipfile
+def facts(f):
+    z = zipfile.ZipFile(f); assert z.testzip() is None, f
+    return [[i.filename, i.file_size, i.CRC, i.flag_bits, list(i.date_time), i.create_system, i.external_attr, i.internal_attr, i.extra.hex(), i.comment.hex(), i.compress_type, z.read(i).hex()] for i in z.infolist()]
+for f, g, k in json.loads(sys.argv[1]):
+    a, b = facts(f), facts(g)
+    assert b[-1][0] == 'added.txt' and bytes.fromhex(b[k][-1]) == b'anew', f
+    del a[k], b[k], b[-1]
+    assert a == b, f`;
+    execFileSync('python3', ['-I', '-c', script, JSON.stringify(pairs)], { maxBuffer: 1 << 30 });
+  }
+  t.diagnostic(`${files.length} official files and one built here, ${copied} entries copied`);
+});
+
 test('pack, an archive read from disk: each entry archive gave, with its bytes, packed again, reads back the same', async (t) => {
   const official = process.env.BCF_OFFICIAL ?? path.resolve(import.meta.dirname, '../../../../bcf-official/Test Cases');
   const files = fs.existsSync(official) ? fs.readdirSync(official, { recursive: true }).filter((f) => /\.(bcf|bcfzip)$/i.test(f) && !f.split(path.sep).includes('unzipped')).sort().map((f) => path.join(official, f)) : [];
