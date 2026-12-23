@@ -126,9 +126,10 @@ there; `edit-parent-scalar` below a scalar or a reference; and `edit-unrepresent
 keyword `Map` over an array, for an attribute the format cannot hold, and anywhere below an instance, since a list
 is written whole and an instance's attributes are its own. `remove` is `edit-target-absent` at an instance that is
 not there and `edit-unrepresentable` at the file or anywhere below an instance: a list's member goes by writing the
-list whole, an attribute by writing `$`. Both are read again and are `edit-read-back` when the result would not
-read as asked. At `open`, `open-unreadable`: no `DATA;` section, a second one, a
-string or a comment left open, a number that names two instances, a file cut short.
+list whole, an attribute by writing `$`. An instance to add is read again and is `edit-read-back` when it would not
+read as given; a removal ends where a token ends, so what is left reads as it did. At `open`, `open-unreadable`: no
+`DATA;` section, a second one, a string or a comment left open, a number that names two instances, a value nested over
+500 deep, a file cut short.
 
 ## What it does not do
 
@@ -149,7 +150,7 @@ string or a comment left open, a number that names two instances, a file cut sho
 ## Conformance
 
 It declares `add` and `remove`, and passes all seven laws of
-[`@stenographers/stenography`](../stenography/spec.md) 0.3.0 over two fixtures, with no law known to fail:
+[`@stenographers/stenography`](../stenography/spec.md) 0.4.0 over two fixtures, with no law known to fail:
 `native.ifc`, 30 instances written by IfcOpenShell 0.8.5 holding every kind of value, and `awkward.ifc`, written by
-hand with what other tools write and Part 21 allows. The suite's edits are writes: it checks that `add` and
-`remove` are there, and this package's own tests check what they do.
+hand with what other tools write and Part 21 allows. The suite removes instances and adds them back; where IfcOpenShell
+would put them is in this package's own tests.
