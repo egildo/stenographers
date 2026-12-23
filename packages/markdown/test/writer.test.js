@@ -67,6 +67,16 @@ test('write: one paragraph changed in a run changes only that paragraph', () => 
   assert.equal(written.replace(' Added.', ''), old);
 });
 
+test('a wrapper\'s lines are the gap\'s: a changed paragraph inside `<main>` keeps both lines', () => {
+  const wrapped = '<main class="x">\n\n## Inside\n\nA paragraph.\n\n</main>\n';
+  const { runs } = outline(parseMarkdown(wrapped, markdown), wrapped);
+  const run = runs.get('/Inside');
+  assert.deepEqual(run.blocks.map((b) => b.type), ['heading', 'paragraph']);
+  assert.deepEqual(runs.get('').blocks, []);
+  const value = run.blocks.map((b) => { const html = domOf(b).find((n) => n.nodeType === 1).outerHTML; const was = wrapped.slice(b.position.start.offset, b.position.end.offset); return b.type === 'paragraph' ? [html.replace('</p>', ' Added.</p>'), was, false] : [html, was, true]; });
+  assert.equal(writeRun(wrapped, run, value, { markdown }).text, '## Inside\n\nA paragraph. Added.\n\n</main>\n');
+});
+
 test('a malformed value is refused, not thrown', () => {
   const { document } = markdownWriter().open(encode('# A\n\ntext\n'));
   assert.equal(document.write('/A', '<p>text</p>').ok, false);

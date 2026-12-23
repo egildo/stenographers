@@ -1,5 +1,5 @@
 // The table (the studio's notes/markdown-round-3-orchestration.md, round 3b): a GFM table over its old bytes, which ./write.js's `block` asks for a `table` over a table. The header row and the divider row are kept, as is the column count and every alignment (a change of either refuses, for the lane change). The body rows pair with the old by meaning from both ends inward, as a list's items do (the middle in order when the counts match); a paired row keeps the bytes of every cell that did not change and writes the cells that did over their old width (the author's padding is kept where the new content fits, otherwise the cell is `one space, content, one space` and the row is left ragged), an inserted row copies the row beside it (its pipes, its padding), a deleted row goes with its line. A cell holding a block or a line break refuses. The result is read back as a whole and must mean the element. Whitespace between the table's elements is ignored everywhere, as an editor's serializer need not write what mdast-util-to-hast does.
-import { isBlock, span, start, end, sliceOf, inline, fresh } from './write.js';
+import { isBlock, span, start, end, sliceOf, inline, fresh, readBack } from './write.js';
 import { parseMarkdown } from './parse.js';
 import { domOf, bare } from './html.js';
 
@@ -111,7 +111,7 @@ export function table(el, md, ctx) {
   }
   if (old.length > 1) out += span(ctx, end(old.at(-1)), end(md));
   // Read back as a whole.
-  const back = parseMarkdown(ctx.defs ? `${out}\n\n${ctx.defs}` : out, ctx.markdown).children[0];
-  const dom = back?.type === 'table' && end(back) === out.length && domOf(back).find((d) => d.nodeType === 1);
+  const { md: back, dom: read } = readBack(out, ctx);
+  const dom = back?.type === 'table' && end(back) === out.length && read;
   return dom && bare(dom).isEqualNode(now) ? out : null;
 }

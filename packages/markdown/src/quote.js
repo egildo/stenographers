@@ -1,5 +1,5 @@
 // The blockquote (the studio's notes/markdown-round-3-orchestration.md, round 3b): a quote over its old bytes, which ./write.js's `block` asks for a `blockquote` over a blockquote. Each line's `> ` prefix is taken off (remembering it exactly; a lazy line has none) and the body parsed alone, the file's definitions after it, so the blocks are written the way a document's are: the new blocks are paired with the old by meaning (the common head and tail, the middle in order when the counts match), a pair is written over its old slice by `writeNode`, a block without a partner is written fresh, an old one without a partner goes with its gap, and the gaps are the body's. The prefixes go back line by line while the line count is unchanged; once it changed every line takes the first line's prefix (a blank one the prefix trimmed). The result is read back and must mean the element, whitespace between its blocks aside, or the quote refuses. A body holding a definition refuses (to-hast has no element for it to pair).
-import { sliceOf, span, start, end, writeNode, writeFresh, isBlock } from './write.js';
+import { sliceOf, span, start, end, writeNode, writeFresh, isBlock, readBack } from './write.js';
 import { parseMarkdown } from './parse.js';
 import { domOf, means, bare } from './html.js';
 
@@ -45,7 +45,7 @@ export function quote(el, md, ctx) {
   const first = prefixes[0];
   // A blank line never takes a lazy line's empty prefix: without its `>` it would end the quote.
   const result = outLines.map((l, i) => (outLines.length === lines.length && (l || prefixes[i]) ? prefixes[i] : l ? first : first.trimEnd()) + l).join('\n');
-  const back = parseMarkdown(ctx.defs ? `${result}\n\n${ctx.defs}` : result, ctx.markdown).children[0];
-  const dom = back?.type === 'blockquote' && domOf(back).find((d) => d.nodeType === 1);
+  const { md: back, dom: read } = readBack(result, ctx);
+  const dom = back?.type === 'blockquote' && read;
   return dom && bare(dom).isEqualNode(bare(el)) ? result : null;
 }

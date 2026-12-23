@@ -1,6 +1,6 @@
 // The stenographers' write (the studio's notes/markdown-plan.md, "Stenographers" and "Escalation"): a node's new bytes, written over its old transcript in the author's style. A stenographer reads a node as the HTML it means (the schema's document serializer's element), never by a ProseMirror type name, and its old slice re-parsed alone, with the file's definitions after it so a reference resolves as it did in the file. Every node that still means what its old bytes meant keeps them; only typed text is escaped, and only for what it could be misread as. A stenographer that cannot write its node answers null, and its parent writes it: the list for an item, the flow for a list; the last step is the lane change, the node written as raw HTML.
 import { parseMarkdown } from './parse.js';
-import { domOf, means } from './html.js';
+import { domOf, means, bare } from './html.js';
 import { list, item } from './list.js';
 import { figure } from './figure.js';
 import { table } from './table.js';
@@ -22,7 +22,16 @@ export const sliceOf = (ctx, n) => span(ctx, start(n), end(n));
  * @param {{ force?: boolean }} [opts] `force`: no node keeps its bytes for meaning what they meant, every one is written from its style (the identity check's mode)
  * @returns {string | null} null when the node refuses, for its parent to write
  */
-export function writeNode(el, old, { force = false } = {}) {
+export function writeNode(el, old, opts) {
+  // Written in the author's style first (a reference by its label, a new emphasis in the block's character); where that does not read back, once more plainly (a reference inline, the asterisk), so the style never costs a node its Markdown.
+  if (plain) return attempt(el, old, opts);
+  const out = attempt(el, old, opts);
+  if (out != null) return out;
+  plain = true;
+  try { return attempt(el, old, opts); } finally { plain = false; }
+}
+let plain = false;
+function attempt(el, old, { force = false } = {}) {
   const { body, prefixes } = dedent(old.text, old.column);
   const tree = parseMarkdown(old.defs ? `${body}\n\n${old.defs}` : body, old.markdown);
   let md = tree.children[0];
@@ -30,9 +39,29 @@ export function writeNode(el, old, { force = false } = {}) {
   if (!md || start(md) !== 0) return null;
   el = el.cloneNode(true);
   el.normalize();
-  const out = block(el, md, { src: body, force, defs: old.defs, markdown: old.markdown });
-  return out == null ? null : reindent(out, prefixes, old.column);
+  const outer = marks;
+  marks = plain ? {} : { ...outer, ...marksOf(md, body) };
+  try {
+    const out = block(el, md, { src: body, force, defs: old.defs, markdown: old.markdown });
+    return out == null ? null : reindent(out, prefixes, old.column);
+  } finally { marks = outer; }
 }
+
+// The emphasis characters of the block being written, for an emphasis with no old bytes of its own (`fresh`): the first of each kind the block holds, the asterisk where it holds none. A block written inside another (an item of a list) keeps the outer block's where it has none itself.
+// ponytail: the block's, not the file's: a paragraph with no emphasis in a file of underscores still takes the asterisk; the caller would have to say the file's.
+let marks = {};
+function marksOf(md, src) {
+  const found = {};
+  (function walk(n) {
+    if ((n.type === 'emphasis' || n.type === 'strong') && !found[n.type] && n.position) found[n.type] = src[n.position.start.offset];
+    n.children?.forEach(walk);
+  })(md);
+  return found;
+}
+// An underscore opens and closes only at a word's edge (CommonMark's flanking rule), so it is written only where the edge is plain: nothing, white space or punctuation on each side, in text, and never against its own parent's delimiter (`____a__ b__` reads, and nobody reads it). Beside anything else (a letter, a mark that joins, another element) the asterisk is written, which reads wherever emphasis can.
+const plainEdge = (n, sib, re) => (sib ? sib.nodeType === 3 && re.test(sib.data) : !WRAPS[n.parentNode?.localName]);
+const edge = (n) => plainEdge(n, n.previousSibling, /[\s\p{P}\p{S}]$/u) && plainEdge(n, n.nextSibling, /^[\s\p{P}\p{S}]/u);
+const mark = (n, kind) => (marks[kind] === '_' && edge(n) ? '_' : '*');
 
 // The parent's prefix on each line after the first (the indent of a list item's content), taken off so the node is written at column 0 and put back after. ponytail: spaces only; a tab or a `> ` prefix waits for round 3 (blockquote).
 function dedent(text, column) {
@@ -69,12 +98,19 @@ function block(el, md, ctx) {
   return means(el, md) ? sliceOf(ctx, md) : null;
 }
 
+/** Bytes read back: the first block they parse as, and the element it means with the file's definitions beside it, so a reference means its target (definitions draw nothing themselves). Every stenographer that reads its bytes back reads them here. */
+export function readBack(out, ctx) {
+  const tree = parseMarkdown(ctx.defs ? `${out}\n\n${ctx.defs}` : out, ctx.markdown);
+  const md = tree.children[0];
+  return { md, dom: md && domOf({ type: 'root', children: [md, ...tree.children.filter((d) => d.type === 'definition')] }).find((d) => d.nodeType === 1) };
+}
+
 // A textblock's bytes are read back before they are given. Bytes that do not mean the node are written once more with every colon of the touched text escaped (the plain parse reads `:name` as a directive unless a colon follows it, so escaping one colon can make the name before it one), and refused after that.
 export function checked(el, ctx, write) {
   for (const strict of [false, true]) {
     const out = write({ ...ctx, strict });
-    const md = parseMarkdown(ctx.defs ? `${out}\n\n${ctx.defs}` : out, ctx.markdown).children[0];
-    if (md && means(el, md)) return out;
+    const { md, dom } = readBack(out, ctx);
+    if (md && dom && bare(dom).isEqualNode(bare(el))) return out;
   }
   return null;
 }
@@ -124,7 +160,14 @@ function code(el, md, ctx) {
 
 // ---- inline content ----
 
-const same = (n, o, ctx) => !ctx.force && means(n, o);
+// A reference (`[text][label]`, `![alt][label]`) means its definition's target, which stands elsewhere in the file: it is read with the file's definitions beside it.
+const isRef = (o) => !plain && (o.type === 'linkReference' || o.type === 'imageReference');
+function resolved(o, ctx) {
+  ctx.definitions ??= ctx.defs ? parseMarkdown(ctx.defs, ctx.markdown).children.filter((d) => d.type === 'definition') : [];
+  return domOf({ type: 'root', children: [{ type: 'paragraph', children: [o] }, ...ctx.definitions] }).find((n) => n.localName === 'p')?.firstChild;
+}
+const meansHere = (n, o, ctx) => (isRef(o) ? !!resolved(o, ctx)?.isEqualNode(n) : means(n, o));
+const same = (n, o, ctx) => !ctx.force && meansHere(n, o, ctx);
 
 /** The bytes of new inline content over the old: the nodes that still mean what they meant keep their bytes, the rest are paired with the old in order and written in their style, or written fresh. */
 export function inline(nodes, kids, ctx) {
@@ -157,7 +200,9 @@ function pair(n, o, ctx) {
   const wraps = (WRAPS[tag] === o.type || (tag === 'a' && (o.type === 'link' || o.type === 'linkReference'))) && o.children?.length;
   if (wraps) {
     const close = span(ctx, end(o.children.at(-1)), end(o));
-    if (tag === 'a' && !sameTarget(n, o)) {
+    // A reference with no label of its own (`[text]`, `[text][]`) is labelled by its text: with other bytes it would name another definition, so it is written inline.
+    if (isRef(o) && o.referenceType !== 'full' && inline([...n.childNodes], o.children, ctx) !== span(ctx, start(o.children[0]), end(o.children.at(-1)))) return fresh(n);
+    if (tag === 'a' && !sameTarget(n, o, ctx)) {
       if (o.type !== 'link' || sliceOf(ctx, o)[0] !== '[') return fresh(n);
       return `${span(ctx, start(o), start(o.children[0]))}${inline([...n.childNodes], o.children, ctx)}](${target(n)})`;
     }
@@ -167,12 +212,12 @@ function pair(n, o, ctx) {
   if (tag === 'br' && o.type === 'break') return sliceOf(ctx, o);
   // A footnote reference's text is its number, which the document counts: anything else typed into it is not Markdown's to say.
   if (tag === 'sup' && o.type === 'footnoteReference') return sameTarget(n.querySelector('a') ?? n, o) && /^\d+$/.test(n.textContent) ? sliceOf(ctx, o) : fresh(n);
-  return means(n, o) ? sliceOf(ctx, o) : fresh(n);
+  return meansHere(n, o, ctx) ? sliceOf(ctx, o) : fresh(n);
 }
 
 // A link's (or a footnote reference's) target as the HTML says it, against what the old node meant: the reference resolved through the definitions.
-function sameTarget(a, o) {
-  const dom = domOf(o.children ? { ...o, children: [] } : o)[0];
+function sameTarget(a, o, ctx) {
+  const dom = isRef(o) ? resolved({ ...o, children: [] }, ctx) : domOf(o.children ? { ...o, children: [] } : o)[0];
   const was = dom?.localName === 'a' ? dom : dom?.querySelector?.('a');
   return !!was && a.getAttribute('href') === was.getAttribute('href') && a.getAttribute('title') === was.getAttribute('title');
 }
@@ -216,11 +261,17 @@ export function writeFresh(el, { defs, markdown } = {}) {
   if (el.nodeType === 8) return `<!--${el.data}-->`;
   const tag = el.localName;
   const inner = () => edges(opener([...el.childNodes].map(fresh).join('')));
-  const out = tag === 'p' ? inner() : /^h[1-6]$/.test(tag) ? `${'#'.repeat(Number(tag[1]))} ${inner()}` : null;
-  if (out) {
-    const md = parseMarkdown(defs ? `${out}\n\n${defs}` : out, markdown).children[0];
-    if (md && means(el, md)) return out;
-  }
+  // In the block's emphasis character first, then with the asterisk (inside a `writeNode`, `marks` holds its block's).
+  const kept = marks;
+  try {
+    for (const m of kept.emphasis === '_' || kept.strong === '_' ? [kept, {}] : [kept]) {
+      marks = m;
+      const out = tag === 'p' ? inner() : /^h[1-6]$/.test(tag) ? `${'#'.repeat(Number(tag[1]))} ${inner()}` : null;
+      if (!out) break;
+      const md = parseMarkdown(defs ? `${out}\n\n${defs}` : out, markdown).children[0];
+      if (md && means(el, md)) return out;
+    }
+  } finally { marks = kept; }
   return el.outerHTML;
 }
 
@@ -233,8 +284,8 @@ export function fresh(n) {
   if (notation !== undefined) return notation;
   const inner = () => [...n.childNodes].map(fresh).join('');
   switch (n.localName) {
-    case 'em': return `*${inner()}*`;
-    case 'strong': return `**${inner()}**`;
+    case 'em': { const m = mark(n, 'emphasis'); return `${m}${inner()}${m}`; }
+    case 'strong': { const m = mark(n, 'strong').repeat(2); return `${m}${inner()}${m}`; }
     case 'del': return `~~${inner()}~~`;
     case 'a': return n.hasAttribute('href') && n.attributes.length <= 2 ? `[${inner()}](${target(n)})` : n.outerHTML;
     case 'br': return '\\\n';
