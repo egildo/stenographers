@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 — 2026-12-23
+
+- **A byte order mark is counted.** Excel opens a CSV it saves as UTF-8 with one, three bytes the text does not
+  show; every splice fell three bytes early, over the end of the cell before. The mark stays in the file and is no
+  part of the first header. The suite runs over such a file too.
+
 ## 0.4.0 — 2026-11-08
 
 - **A key column.** `csvWriter({ key })` takes the header of the column that names a row, CSVW's
