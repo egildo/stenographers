@@ -1,0 +1,88 @@
+/* The bubble and the palette in insufferable's dress. Their templates draw into this document, so this sheet reaches them; their hosts keep the surface's own shadow sheet, which a rule here wins over. */
+
+/* An icon is its name, set in the icon font, whose every name is a ligature. */
+:is(#bubble, #palette) .glyph[data-icon]::before { content: attr(data-icon); font: var(--ins-typography-icon); }
+
+#bubble {
+  gap: var(--ins-space-1);
+  padding: var(--ins-space-1);
+  border: var(--ins-border-1) solid var(--ins-color-line);
+  border-radius: var(--ins-radius-2);
+  background: var(--ins-color-raised);
+  box-shadow: var(--ins-shadow-raised);
+  & button { inline-size: var(--ins-size-control); padding: 0; justify-content: center; }
+  /* The rule the surface draws between two sections. */
+  & .separator { align-self: stretch; inline-size: var(--ins-border-1); margin-block: var(--ins-space-1); background: var(--ins-color-line); }
+}
+
+#palette[data-open] {
+  inset-block-start: 14vh;
+  inline-size: min(92vw, 34rem);
+  max-block-size: 60vh;
+  border: var(--ins-border-1) solid var(--ins-color-line);
+  border-radius: var(--ins-radius-2);
+  background: var(--ins-color-raised);
+  color: var(--ins-color-text-1);
+  box-shadow: var(--ins-shadow-raised);
+}
+#palette::backdrop { background: var(--ins-color-shade); }
+
+#palette {
+  & .query {
+    box-sizing: border-box;
+    inline-size: 100%;
+    padding: var(--ins-space-4);
+    border: 0;
+    border-block-end: var(--ins-border-1) solid var(--ins-color-line);
+    background: transparent;
+    color: inherit;
+    font: var(--ins-typography-body);
+    font-size: var(--ins-font-size-lg);
+    outline: none;
+  }
+  & .list { overflow: auto; max-block-size: calc(60vh - 4rem); padding: var(--ins-space-2); }
+  & .section + .section { margin-block-start: var(--ins-space-3); }
+  & .heading { display: block; padding: var(--ins-space-2) var(--ins-space-3); color: var(--ins-color-text-2); font: var(--ins-typography-caps); }
+  /* A row: its picture, its words, its chord at the end. */
+  & .row {
+    display: flex;
+    align-items: center;
+    gap: var(--ins-space-3);
+    inline-size: 100%;
+    min-block-size: var(--ins-size-control);
+    padding-inline: var(--ins-space-3);
+    border: 0;
+    border-radius: var(--ins-radius-1);
+    background: transparent;
+    color: inherit;
+    font: var(--ins-typography-body);
+    text-align: start;
+    cursor: default;
+    &::after { content: attr(data-shortcut); margin-inline-start: auto; color: var(--ins-color-text-2); font-size: var(--ins-font-size-sm); }
+    &:disabled { color: var(--ins-color-text-disabled); }
+    & .glyph { inline-size: 1rem; color: var(--ins-color-text-2); }
+    /* A verb with no picture keeps the picture's room, so every label starts on one line. */
+    &:not(:has(.glyph))::before { content: ''; inline-size: 1rem; }
+  }
+  /* Where the arrows are; the caret stays in the query, as a combobox's does. */
+  & .row:hover, & [data-at] { background: var(--ins-color-fill); }
+  & [data-at] { background: var(--ins-color-accent-tint); }
+}
+
+/* The cell's buffer floats over its cell, on paper as the pages are, ringed in the accent, and grows with what is typed. Its size, weight, alignment and padding are the cell's (src/surfaces.js); its face is the studio's, since the document's faces load in the frame. */
+#cell {
+  position: fixed;
+  z-index: 10;
+  box-sizing: border-box;
+  field-sizing: content;
+  margin: 0;
+  border: 0;
+  outline: 2px solid var(--ins-color-accent);
+  background: #fff;
+  color: #111;
+  font-family: var(--ins-font-family-mono);
+  box-shadow: var(--ins-shadow-raised);
+}
+
+/* A control the dry run refuses is gone: the surface's own rule for it sits in the shadow, which light-DOM controls do not see. Last, so it wins over a control's own display. */
+:is(#bubble, #palette) .gone { display: none; }
