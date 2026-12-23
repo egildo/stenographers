@@ -20,6 +20,9 @@ One entry, `@stenographers/csv/writer`:
   for a tab-separated file. `key` is the header of the column that names a row, the first column unless given.
   Neither is a style option: they are the file's dialect, which the caller reads from its CSVW metadata
   (`dialect.delimiter`, `tableSchema.primaryKey`) and the writer cannot know.
+  A TSV file is this member with a tab as `delimiter`:
+  `csvWriter({ delimiter: '\t', claims: (location) => /\.tsv$/i.test(location) })`. Its quotes are CSV's, which the
+  strict TSV of IANA does not have.
 - `table(text, delimiter)`: the file's records, each its span, its cells' spans and values, the reading the writer
   itself uses, so a caller pairs its values with the same bytes.
 - `format(value, wasQuoted, delimiter)`: a cell's bytes for a value.
@@ -47,8 +50,9 @@ rows are named by their first cell and columns by their header, so nothing along
 version could move.
 
 **Style.** A cell is quoted when its value holds the delimiter, a quote, a line break or an outer space, or when its
-old bytes were quoted; otherwise bare. The line ending is the file's first break. A byte order mark at the start of the file is kept, and is no part of the
-first header. Nothing else in the file is touched.
+old bytes were quoted, or when it is empty and the row's only cell, since many readers skip a blank line;
+otherwise bare. A new row's line ending is the header record's. A byte order mark at the start of the file is kept,
+and is no part of the first header. Nothing else in the file is touched.
 
 **Refusals.** The shared codes, and three of its own: `row-key-duplicate` for a path to a row whose key cell
 another row has too, or a write that would make one; `row-ragged` for a path to a row with more or fewer cells than
