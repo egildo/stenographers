@@ -1,53 +1,71 @@
-// The suite checks itself on a toy format, `key=value` lines addressed as `/key`: a writer that splices only the
-// value passes every law, and one that writes the whole file again fails locality.
+// The suite checks itself on toy formats: `key=value` lines addressed as `/key`, a list of words addressed by position,
+// and words addressed by themselves. A writer that is right passes every law; each fault, put in alone, fails its own.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { check, type Host } from "../src/check.ts";
-import { below, parent, steps, type EditData, type Refusal, type Writer } from "../src/index.ts";
+import { check, type Host, type Law } from "../src/check.ts";
+import { below, parent, steps, type EditData, type Refusal, type Writer, type WriterDocument } from "../src/index.ts";
 
-const enc = new TextEncoder(), dec = new TextDecoder("utf-8", { fatal: true });
+const enc = new TextEncoder(), utf8 = new TextDecoder("utf-8", { fatal: true }), latin = new TextDecoder("latin1");
 const no = (code: string, reason: string): Refusal => ({ ok: false, code, reason });
+const failures = (host: Host, law: Law) => check(host).find(f => f.law === law)!.failures;
+const passes = (host: Host) => { for (const f of check(host)) assert.deepEqual(f.failures, [], f.law); };
 
-type Line = { key: string; start: number; end: number; value: string };
-function lines(text: string): Line[] {
-  const out: Line[] = [];
-  let at = 0;
-  for (const l of text.split("\n")) {
-    const eq = l.indexOf("=");
-    if (eq > 0) out.push({ key: l.slice(0, eq), start: at + eq + 1, end: at + l.length, value: l.slice(eq + 1) });
-    at += l.length + 1;
-  }
-  return out;
+/** Bytes as text of one character a byte, so that an index is an offset; or the refusal. */
+function decode(bytes: Uint8Array): string | Refusal {
+  try { utf8.decode(bytes); } catch { return no("open-unreadable", "not UTF-8"); }
+  return latin.decode(bytes);
+}
+/** The refusal of a path or a value that needs no document to refuse it. */
+function wrong(path: string, value?: EditData): Refusal | undefined {
+  if (typeof path !== "string") throw new TypeError("a path is a string");
+  if (value && typeof value === "object" && (Array.isArray(value) ? value.includes(undefined as never) : !(value instanceof Map))) throw new TypeError("a value is EditData");
+  if (steps(path) === undefined) return no("path-malformed", `${path} is not a pointer`);
+  if (value !== undefined && (typeof value !== "string" || /[\r\n\p{Cs}]/u.test(value))) return no("edit-unrepresentable", "a value is one line of text");
+  return undefined;
 }
 
-function toyWriter(rewriteAll = false): Writer {
+type Token = { key: string; start: number; end: number; value: string };
+/** The `key=value` lines; a byte order mark is no part of the first key. */
+const lines = (text: string): Token[] => [...text.matchAll(/^(?:\xef\xbb\xbf)?([^#=\r\n]+)=(.*)$/gm)].map(m => {
+  const end = m.index + m[0].length;
+  return { key: m[1]!, start: end - m[2]!.length, end, value: m[2]! };
+});
+const comments = (bytes: Uint8Array): string[] => latin.decode(bytes).match(/#.*/g) ?? [];
+
+type Fault =
+  | "whole" // the file is written again, its comments lost
+  | "doubled" // and so, its comments written twice
+  | "markless" // offsets are counted in decoded text, which has no byte order mark
+  | "throws" // a bigint is thrown at
+  | "holey" // an array with a hole is refused as a value the format cannot hold, not thrown at
+  | "surrogate" // a lone surrogate is written
+  | "scribbles"; // the bytes given to `open` are written into
+
+function toyWriter(fault?: Fault): Writer {
   return {
     claims: (location) => location.endsWith(".kv"),
     open(bytes) {
-      let text: string;
-      try { text = dec.decode(bytes); } catch { return no("open-unreadable", "not UTF-8"); }
-      const found = (path: string) => lines(text).find(l => `/${l.key}` === path);
-      const target = (path: string) => {
-        if (typeof path !== "string") throw new TypeError("a path is a string");
-        if (steps(path) === undefined) return no("path-malformed", `${path} is not a pointer`);
-        return found(path) ?? no("edit-target-absent", `no ${path}`);
-      };
+      const text = fault === "markless" ? utf8.decode(bytes) : decode(bytes);
+      if (typeof text !== "string") return text;
+      if (fault === "scribbles") bytes[0] = 0x21;
+      const find = (path: string) => path === "" ? { key: "", start: 0, end: bytes.length, value: "" } : lines(text).find(l => `/${l.key}` === path) ?? no("edit-target-absent", `no ${path}`);
       return {
         ok: true,
         document: {
           locate(path) {
-            const t = target(path);
+            const t = wrong(path) ?? find(path);
             return "ok" in t ? t : { ok: true, start: t.start, end: t.end };
           },
           write(path, value) {
-            if (typeof value !== "string") throw new TypeError("a value is a string");
-            const t = target(path);
+            if (fault === "throws" && typeof value === "bigint") throw new TypeError("no bigint");
+            if (fault === "holey" && Array.isArray(value)) return no("edit-unrepresentable", "a value is one line of text");
+            const t = (fault === "surrogate" && value === "\ud800" ? undefined : wrong(path, value)) ?? find(path);
             if ("ok" in t) return t;
-            if (value.includes("\n")) return no("edit-unrepresentable", "a value holds no line break");
-            if (!rewriteAll) return { ok: true, edit: { start: t.start, end: t.end, bytes: enc.encode(value) } };
-            const all = lines(text).map(l => `${l.key}=${l === t ? value : l.value}`).join("\n") + "\n";
-            return { ok: true, edit: { start: 0, end: bytes.length, bytes: enc.encode(all) } };
+            if (fault !== "whole" && fault !== "doubled") return { ok: true, edit: { start: t.start, end: t.end, bytes: enc.encode(value as string) } };
+            const kept = fault === "whole" ? [] : comments(bytes).flatMap(c => [c, c]);
+            const all = [...kept, ...lines(text).map(l => `${l.key}=${l.key === t.key ? value : l.value}`)];
+            return { ok: true, edit: { start: 0, end: bytes.length, bytes: enc.encode(all.join("\n") + "\n") } };
           },
         },
       };
@@ -55,81 +73,197 @@ function toyWriter(rewriteAll = false): Writer {
   };
 }
 
-const host = (writer: Writer): Host => ({
-  writer,
+const reader = (hidden?: RegExp) => (bytes: Uint8Array) => {
+  const ls = lines(hidden ? latin.decode(bytes).replace(hidden, "") : latin.decode(bytes));
+  return { paths: ls.map(l => `/${l.key}`), at: (p: string): EditData | undefined => ls.find(l => `/${l.key}` === p)?.value };
+};
+const host = (fault?: Fault, more: Partial<Host> = {}): Host => ({
+  writer: toyWriter(fault),
   features: [],
   corpus: [enc.encode("# people\nname=Ada\nteam=north\n\ndays=5\n")],
-  read(bytes) {
-    const ls = lines(dec.decode(bytes));
-    return { paths: ls.map(l => `/${l.key}`), at: (p: string): EditData | undefined => ls.find(l => `/${l.key}` === p)?.value };
-  },
+  read: reader(),
   edits: () => [{ path: "/name", value: "Bruno" }, { path: "/days", value: "12" }],
+  ...more,
 });
 
 test("a writer that splices only the value passes every law", () => {
-  for (const f of check(host(toyWriter()))) assert.deepEqual(f.failures, [], f.law);
+  passes(host());
+  passes(host(undefined, { rest: comments }));
 });
 
-test("a writer that writes the whole file again fails locality", () => {
-  const f = check(host(toyWriter(true)));
-  assert.ok(f.find(x => x.law === "locality")!.failures.length > 0);
-  assert.ok(f.find(x => x.law === "independent")!.failures.length > 0);
+test("a writer that writes the whole file again fails", () => {
+  assert.ok(failures(host("whole"), "identity").length > 0);
+  assert.ok(failures(host("whole"), "independent").length > 0);
 });
 
-test("a known law is reported as a skip with its reason", () => {
-  const f = check({ ...host(toyWriter(true)), known: { locality: "rewrites the file" } });
-  assert.equal(f.find(x => x.law === "locality")!.skip, "rewrites the file");
+test("what no path reads is there as many times as before, once the host lists it", () => {
+  assert.deepEqual(failures(host("whole"), "locality"), []);
+  assert.match(failures(host("whole", { rest: comments }), "locality")[0]!, /^document 0: writing \/name: "# people" is there 0 times, not 1$/);
+  assert.match(failures(host("doubled", { rest: comments }), "locality")[0]!, /"# people" is there 2 times, not 1$/);
+});
+
+test("the suite makes documents of its own, and names each in what it finds", () => {
+  const seen: string[] = [], given: string[] = [], source = enc.encode("# people\nname=Ada\ndays=5\n");
+  passes(host(undefined, {
+    corpus: [enc.encode("name=Ada, whose document is the longer\ndays=5\n"), source, enc.encode("#")],
+    read(bytes) { seen.push(latin.decode(bytes)); return reader()(bytes); },
+    edits(bytes) { given.push(latin.decode(bytes)); return bytes.length < 2 ? [] : [{ path: "/name", value: "Bruno" }]; },
+  }));
+  const text = latin.decode(source), own = [latin.decode(new Uint8Array([0xef, 0xbb, 0xbf, ...source])), text.replaceAll("\n", "\r\n"), text.trimEnd()];
+  assert.deepEqual(given.slice(3), own);
+  for (const o of own) assert.ok(seen.includes(o));
+  // A document that has the trait already is not made again.
+  given.length = 0;
+  check(host(undefined, { corpus: [enc.encode("\ufeffname=Ada\r\ndays=5")], edits(bytes) { given.push(latin.decode(bytes)); return [{ path: "/name", value: "Bruno" }]; } }));
+  assert.equal(given.length, 1);
+
+  const found = failures(host("markless"), "identity");
+  assert.ok(found.length > 0 && found.every(f => f.startsWith("document 0 with a byte order mark: ")), found.join("\n"));
+});
+
+test("a value no host vouches for is refused, and neither thrown at nor written wrong", () => {
+  assert.match(failures(host("throws"), "refusal")[0]!, /^document 0: writing 1n at \/name: threw no bigint$/);
+  assert.match(failures(host("surrogate"), "read-back")[0]!, /^document 0: writing a lone surrogate at \/name: \/name does not read back as written$/);
+});
+
+test("an array with a hole is no value, and is thrown at", () => {
+  assert.deepEqual(failures(host("holey"), "refusal"), ["an array with a hole as the value: did not throw"]);
+});
+
+test("edits that hold alone and not together fail independent, wherever the host lists their parents", () => {
+  // Reading passes over what lies between /* and */, so either value is right alone.
+  const together = (corpus: string, ...edits: [string, string][]) =>
+    failures(host(undefined, { corpus: [enc.encode(corpus)], read: reader(/\/\*[^]*?\*\//g), edits: () => edits.map(([path, value]) => ({ path, value })) }), "independent");
+  assert.match(together("a=1\nb=2\nc=3\n", ["/a", "/*"], ["/c", "*/"])[0]!, /^document 0: 2 edits together: \/a does not read back as written$/);
+  assert.ok(together("g=0\ng/x=1\ng/y=2\n", ["/g", "7"], ["/g/x", "/*"], ["/g/y", "*/"]).length > 0);
+  // `/g` waits for its child's round to pass, and is then joined with what was joined already.
+  assert.ok(together("g=0\ng/x=1\nz=2\n", ["/g/x", "7"], ["/g", "/*"], ["/z", "*/"]).length > 0);
+  assert.deepEqual(together("a=1\nb=2\nc=3\n", ["/a", "x"], ["/b", "y"], ["/c", "z"]), []);
+});
+
+test("the bytes handed to open are compared with a copy, a Buffer's too", () => {
+  assert.deepEqual(failures(host("scribbles", { corpus: [Buffer.from("# people\nname=Ada\ndays=5\n")] }), "deterministic")[0], "document 0: the bytes handed to open were changed");
+});
+
+test("a known law is a skip with its reason while it fails, and a failure once it does not", () => {
+  const known = { locality: "drops comments", identity: "held long ago" };
+  const f = check(host("whole", { rest: comments, known }));
+  assert.equal(f.find(x => x.law === "locality")!.skip, "drops comments");
+  const stale = check(host(undefined, { known })).find(x => x.law === "identity")!;
+  assert.equal(stale.skip, undefined);
+  assert.deepEqual(stale.failures, ['nothing fails, and the host lists it as known to fail: "held long ago"']);
+});
+
+test("a malformed host is reported", () => {
+  const unreadable = [new Uint8Array([0xff])] as unknown as Uint8Array;
+  assert.deepEqual(failures(host(undefined, { unreadable }), "refusal"), ["the host's unreadable is not a Uint8Array"]);
+  assert.match(failures(host(undefined, { read() { throw new Error("lost"); } }), "shape")[0]!, /^document 0: the host: threw lost$/);
 });
 
 test("declared features are checked against the shape", () => {
-  const f = check({ ...host(toyWriter()), features: ["add"] });
-  assert.deepEqual(f.find(x => x.law === "shape")!.failures, ["add: declared but absent"]);
+  assert.deepEqual(failures(host(undefined, { features: ["amend"] }), "shape"), ["amend: declared but absent"]);
+});
+
+// A format whose paths are positions, as a JSON list's are: one word a line, `/0` the first.
+type Slip = "first" | "nothing" | "appends" | "mute"; // `remove` takes the first word, takes none, `add` puts its word last, `remove` always refuses
+type Listed = WriterDocument & { count: number };
+const wordsIn = (text: string): Token[] => [...text.matchAll(/\w+/g)].map((m, i) => ({ key: `${i}`, start: m.index, end: m.index + m[0].length, value: m[0] }));
+const listWriter = (slip?: Slip): Writer => ({
+  claims: (location) => location.endsWith(".list"),
+  open(bytes) {
+    const text = decode(bytes);
+    if (typeof text !== "string") return text;
+    const words = wordsIn(text), eol = /\r?\n/.exec(text)?.[0] ?? "\n";
+    const find = (path: string) => words.find(w => `/${w.key}` === path) ?? no("edit-target-absent", `no ${path}`);
+    const splice = (start: number, end: number, out: string) => ({ ok: true, edit: { start, end, bytes: enc.encode(out) } } as const);
+    const document: Listed = {
+      count: words.length,
+      locate(path) { const t = wrong(path) ?? find(path); return "ok" in t ? t : { ok: true, start: t.start, end: t.end }; },
+      write(path, value) { const t = wrong(path, value) ?? find(path); return "ok" in t ? t : splice(t.start, t.end, value as string); },
+      add(path, value) {
+        const w = wrong(path, value), i = slip === "appends" ? words.length : Number(path.slice(1));
+        if (w) return w;
+        return i < words.length ? splice(words[i]!.start, words[i]!.start, `${value}${eol}`) : splice(words.at(-1)?.end ?? text.length, words.at(-1)?.end ?? text.length, `${words.length ? eol : ""}${value}`);
+      },
+      remove(path) {
+        const t = slip === "mute" ? no("edit-stuck", "never") : wrong(path) ?? find(path);
+        if ("ok" in t) return t;
+        const i = slip === "first" ? 0 : Number(t.key);
+        if (slip === "nothing") return splice(t.start, t.start, "");
+        return words[i + 1] ? splice(words[i]!.start, words[i + 1]!.start, "") : splice(words[i - 1]?.end ?? words[i]!.start, words[i]!.end, "");
+      },
+      shifted: (path, newer) => path !== "" && (newer as Listed).count !== words.length,
+    };
+    return { ok: true, document };
+  },
+});
+const list = (slip?: Slip): Host => ({
+  writer: listWriter(slip),
+  features: ["add", "remove", "shifted"],
+  corpus: [enc.encode("ada\nbruno\ncarla\n"), enc.encode("ada\nada\n"), enc.encode("one")],
+  read(bytes) { const ws = wordsIn(latin.decode(bytes)); return { paths: ws.map(w => `/${w.key}`), at: (p) => ws.find(w => `/${w.key}` === p)?.value }; },
+  edits: () => [{ path: "/0", value: "dora" }],
+});
+
+test("an entry removed is gone, the others stand, and it is there when added back, in a list whose positions move too", () => {
+  passes(list());
+  assert.match(failures(list("nothing"), "read-back")[0]!, /^document 0: removing \/0: it is still there$/);
+  assert.match(failures(list("first"), "locality")[0]!, /^document 0: adding \/1 back: \/0 does not read as before$/);
+  assert.match(failures(list("appends"), "read-back")[0]!, /^document 0: adding \/0 back: \/0 does not read back as written$/);
+  assert.match(failures(list("mute"), "read-back")[0]!, /^remove is declared, and nothing/);
+  // A list that does not say its positions move is held to them.
+  const still = listWriter(), { open } = still;
+  still.open = (bytes) => { const o = open(bytes); if (o.ok) delete o.document.shifted; return o; };
+  assert.match(failures({ ...list(), writer: still, features: ["add", "remove"] }, "locality")[0]!, /^document 0: removing \/0: \/1 does not read as before$/);
+});
+
+test("a long document is tried at a hundred paths, its first and its last among them", () => {
+  const asked = new Set<string>(), { open, claims } = listWriter();
+  const writer: Writer = { claims, open(bytes) {
+    const o = open(bytes);
+    if (o.ok) { const { remove } = o.document; o.document.remove = (path) => { asked.add(path); return remove!(path); }; }
+    return o;
+  } };
+  const words = Array.from({ length: 250 }, (_, i) => `w${i}`).join("\n");
+  assert.deepEqual(failures({ ...list(), writer, corpus: [enc.encode(words)], edits: () => [] }, "read-back"), []);
+  assert.ok(asked.size === 100 && asked.has("/0") && asked.has("/249"), `${asked.size}`);
 });
 
 // A format whose address is its value, as a Markdown section is named by its heading: one word a line, `/word`.
-const wordsWriter: Writer = {
+const named: Writer = {
   claims: (location) => location.endsWith(".words"),
   open(bytes) {
-    let text: string;
-    try { text = dec.decode(bytes); } catch { return no("open-unreadable", "not UTF-8"); }
-    const target = (path: string) => {
-      if (typeof path !== "string") throw new TypeError("a path is a string");
-      if (steps(path) === undefined) return no("path-malformed", `${path} is not a pointer`);
-      const words = text.split("\n");
-      const i = words.findIndex(w => w && `/${w}` === path);
-      if (i < 0) return no("edit-target-absent", `no ${path}`);
-      const start = enc.encode(words.slice(0, i).map(w => w + "\n").join("")).length;
-      return { start, end: start + enc.encode(words[i]!).length };
-    };
+    const text = decode(bytes);
+    if (typeof text !== "string") return text;
+    const find = (path: string) => wordsIn(text).find(w => `/${w.value}` === path) ?? no("edit-target-absent", `no ${path}`);
     return {
       ok: true,
       document: {
-        locate(path) { const t = target(path); return "ok" in t ? t : { ok: true, ...t }; },
-        write(path, value) {
-          if (typeof value !== "string") throw new TypeError("a value is a string");
-          const t = target(path);
-          if ("ok" in t) return t;
-          if (!/^\w+$/.test(value)) return no("edit-unrepresentable", "a value is one word");
-          return { ok: true, edit: { ...t, bytes: enc.encode(value) } };
-        },
+        locate(path) { const t = wrong(path) ?? find(path); return "ok" in t ? t : { ok: true, start: t.start, end: t.end }; },
+        write(path, value) { const t = wrong(path, value) ?? find(path); return "ok" in t ? t : { ok: true, edit: { start: t.start, end: t.end, bytes: enc.encode(value as string) } }; },
       },
     };
   },
 };
-const words = (named: boolean): Host => ({
-  writer: wordsWriter,
+const renames = (...edits: { path: string; value: string; at?: string }[]): Host => ({
+  writer: named,
   features: [],
   corpus: [enc.encode("Ada\nBruno\n")],
-  read(bytes) {
-    const ws = dec.decode(bytes).split("\n").filter(Boolean);
-    return { paths: ws.map(w => `/${w}`), at: (p: string): EditData | undefined => ws.find(w => `/${w}` === p) };
-  },
-  edits: () => [{ path: "/Ada", value: "Carla", ...(named ? { at: "/Carla" } : {}) }],
+  // A word written twice names nothing, as a CSV row's key does.
+  read(bytes) { const ws = wordsIn(latin.decode(bytes)).map(w => w.value); return { paths: ws.map(w => `/${w}`), at: (p) => (ws.filter(w => `/${w}` === p).length === 1 ? p.slice(1) : undefined) }; },
+  edits: () => edits,
 });
 
 test("a write that moves its path reads back where the host names", () => {
-  for (const f of check(words(true))) assert.deepEqual(f.failures, [], f.law);
-  assert.deepEqual(check(words(false)).find(x => x.law === "read-back")!.failures, ["document 0: /Ada does not read back as written"]);
+  passes(renames({ path: "/Ada", value: "Carla", at: "/Carla" }));
+  assert.deepEqual(failures(renames({ path: "/Ada", value: "Carla" }), "read-back")[0], "document 0: writing /Ada: /Ada does not read back as written");
+  // What fails alone is not said again of its joining.
+  assert.deepEqual(failures(renames({ path: "/Ada", value: "Carla" }, { path: "/Bruno", value: "Dora", at: "/Dora" }), "independent"), []);
+});
+
+test("two edits that land on one path are not joined: the name they share is the caller's", () => {
+  passes(renames({ path: "/Ada", value: "Carla", at: "/Carla" }, { path: "/Bruno", value: "Carla", at: "/Carla" }));
+  passes(renames({ path: "/Ada", value: "Carla", at: "/Carla" }, { path: "/Bruno", value: "Dora", at: "/Dora" }));
 });
 
 test("RFC 6901 syntax: steps, parent, below", () => {
@@ -140,4 +274,16 @@ test("RFC 6901 syntax: steps, parent, below", () => {
   assert.equal(parent("/a"), "");
   assert.equal(parent(""), undefined);
   assert.ok(below("/a/b", "/a") && !below("/a", "/a") && !below("/ab", "/a") && below("/a", ""));
+});
+
+test("parent and below, by the path's text, say what its steps say, malformed paths included", () => {
+  let paths = [""];
+  for (let n = 0; n < 5; n++) paths = [...new Set(paths.flatMap(p => [p, ...["/", "~", "0", "1", "a"].map(c => p + c)]))];
+  const read = new Map(paths.map(p => [p, steps(p)]));
+  const spell = (s: string[]) => s.map(t => `/${t.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
+  for (const [p, s] of read) assert.equal(parent(p), s?.length ? spell(s.slice(0, -1)) : undefined, p);
+  for (const [p, a] of read) for (const w of paths) if (w.length < 3) {
+    const b = read.get(w);
+    assert.equal(below(p, w), !!a && !!b && a.length > b.length && b.every((t, i) => a[i] === t), `${p} below ${w}`);
+  }
 });

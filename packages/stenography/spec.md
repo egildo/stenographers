@@ -14,8 +14,8 @@ document is read into values, how edits are staged, or how files are written: th
   other escape. `""` is the root. What a step names (a key, an index, a heading) is the member's.
 - **Parent**: a path without its last step. **Below**: a path is below another when it starts with all of the
   other's steps and has more.
-- **Value**: an `EditData`: a string, number, bigint, boolean or null; an array of values; or a `Map` from strings
-  to values. A plain object is not a value. What a value means is the member's.
+- **Value**: an `EditData`: a string, number, bigint, boolean or null; an array of values, with no holes; or a
+  `Map` from strings to values. A plain object is not a value. What a value means is the member's.
 - **Splice**: `{ start, end, bytes }`: replace bytes `start` to `end` of the bytes as opened with `bytes`.
   Offsets count bytes. `0 <= start <= end <= length`.
 - **Refusal**: `{ ok: false, code, reason }`. `code` is a stable kebab-case word; `reason` is for people.
@@ -43,7 +43,7 @@ stable kebab-case code.
 | `edit-target-absent` | the path names nothing |
 | `edit-target-exists` | `add` where the entry is already there |
 | `edit-parent-scalar` | `add` under a value that cannot hold entries |
-| `edit-unrepresentable` | the format cannot hold this value |
+| `edit-unrepresentable` | the format cannot hold this value: a lone surrogate, say, where it has no escape for one |
 | `edit-read-back` | the write would not read back as the value given |
 
 ## The laws
@@ -58,18 +58,27 @@ values with, and the equality they compare by.
    replaces.
 4. **`read-back`**. After a `write` splice is applied, the path reads as the value written. When the value names
    its own path, as a Markdown heading names its section, the write moves it, and the host names the path to read.
-   A write that cannot meet this is a refusal, never a splice.
-5. **`locality`**. A splice lies inside the span `locate` gives for the edited path or for its parent. After it
-   is applied, every listed path that is not the edited one, below it or above it reads as before.
-6. **`independent`**. Splices for two paths, neither below the other, do not overlap, and applied in either
-   order give the same bytes.
+   After a `remove` splice the path is gone, or, where `shifted` says it is a position, another entry may stand
+   there. After an `add` splice the path reads as the value added. A write, a removal or an adding that cannot
+   meet this is a refusal, never a splice.
+5. **`locality`**. A `write` splice lies inside the span `locate` gives for the edited path or for its parent.
+   After any splice is applied, every listed path that is not the edited one, below it or above it reads as
+   before, but for a removal the paths that `shifted` says are positions. What the host lists as read by no path, a
+   comment say, is there after a write or an adding as many times as before; a removal may take what is attached to
+   its entry.
+6. **`independent`**. Splices for two paths, neither below the other, do not overlap. Applied together, any number
+   of them, each path reads as the value written, and every listed path unrelated to them all reads as before.
 7. **`refusal`**. A value that is not `EditData`, or a path that is not a string, throws a `TypeError`. A
    malformed path, a path that names nothing, a value the format cannot hold, and bytes `open` cannot read are
    refusals, with the codes above.
 
-Style is not a law: copy the nearest sibling, take the line ending from the file's first break, ask the caller
-for no style options. A member that cannot write a value in place may refuse it, rewrite an enclosing value, or
-write it in another notation the format allows; each is conformant while the laws hold.
+A member proves one write, against the bytes as opened, and no member can see what else is staged. So a name that
+two edits come to share, two rows renamed to one key say, is the caller's, and whoever applies several edits opens
+the result before saving it.
+
+Style is not a law: copy the nearest sibling, take the line ending from the first break that ends a line of the
+format, ask the caller for no style options. A member that cannot write a value in place may refuse it, rewrite an
+enclosing value, or write it in another notation the format allows; each is conformant while the laws hold.
 
 ## The suite
 
@@ -82,8 +91,26 @@ failures, or the reason it is skipped) and registers nothing. A host is:
 - `read(bytes)`: the paths in a document and the value at each;
 - `edits(bytes)`: writes that must succeed, so a writer that refuses everything fails; each may name `at`, the
   path its value reads back at when the write moves it;
+- optionally `rest(bytes)`: the strings a document holds that no path reads (its comments, its definitions), each
+  as often as it stands there;
 - optionally `equal`, `unreadable` (bytes to refuse as `open-unreadable`), and `known`: laws the member
-  knowingly fails, each with its reason, reported as skips.
+  knowingly fails, each with its reason, reported as skips. A law listed there that no longer fails is a failure.
+
+The suite adds to what the host hands over:
+
+- **Documents.** From the smallest document that has edits it makes up to three more, as other tools would save
+  it: with a byte order mark, with CRLF line ends, with no line break at the end. Every law runs on them as on
+  the rest, `read` and `edits` are asked about their own bytes, and a finding names the one it is about.
+- **Values.** At each path that has an edit it writes `1n` and a lone surrogate. The member may refuse either; it
+  must not throw, and what it answers must read back by the host's `equal`.
+- **Removals.** Where `remove` is declared, it removes the listed paths and their parents, and where `add` is too,
+  adds back each value the host reads there. The member may refuse a removal, but not all of them, and not the
+  adding of what was there.
+
+It tries at most a hundred paths of a document in each of the last two, evenly from its first to its last.
+
+A host reads with the member's own reader, so the suite shows a member agreeing with itself, not with the format:
+an outside reader of the format belongs in the member's own tests.
 
 ## Versions
 
@@ -98,3 +125,13 @@ every change into one of the two.
   already was; a member may keep one, outside the contract.
 - 0.3.0: an edit may name `at`, the path its value reads back at, for a write that moves its own path (a heading
   renamed). Normative, and it only adds: a host that names none is read as before.
+- 0.4.0: normative, and it only adds.
+  - `independent` applies unrelated edits together and reads the result, where it compared the bytes of two
+    splices in either order, which could not differ.
+  - `read-back` and `locality` hold of `add` and `remove`, and of what no path reads, once a host lists it
+    (`rest`).
+  - The suite makes documents and values of its own.
+  - An array with a hole is not a value.
+  - A known failure that no longer fails, a feature declared and never tried, and an `unreadable` that is not a
+    `Uint8Array` are failures.
+  - `below` and `parent` answer as before, some fifty times faster.
