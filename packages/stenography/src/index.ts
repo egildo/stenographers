@@ -1,4 +1,4 @@
-// The stenographer contract's types, its shared refusal codes and its path syntax (spec.md). Types and two small
+// The stenographer contract's types, its shared refusal codes and its path syntax (spec.md). Types and three small
 // functions only: no node: import, so a consumer that accepts writers (Provenance, a browser) can depend on it.
 
 /** The value an edit sets: a scalar, a sequence or a mapping (a `Map` of string keys), nested. A plain object is not one. */
@@ -53,25 +53,26 @@ export const CODES = {
 } as const;
 export type Code = keyof typeof CODES;
 
+const wellFormed = (path: string): boolean => path === "" || (path.startsWith("/") && !/~(?![01])/.test(path));
+
 /**
  * A path's steps, by RFC 6901's syntax (`/` between steps, `~0` for `~`, `~1` for `/`), or `undefined` when the
  * syntax is wrong. What a step names is the member's.
  */
 export function steps(path: string): string[] | undefined {
   if (path === "") return [];
-  if (!path.startsWith("/") || /~(?![01])/.test(path)) return undefined;
+  if (!wellFormed(path)) return undefined;
   return path.slice(1).split("/").map(s => s.replaceAll("~1", "/").replaceAll("~0", "~"));
 }
 
+// A well-formed path has one spelling, so its parent is a slice of it, and what lies below it starts with it.
+
 /** The path one step up, or `undefined` for the root or a malformed path. */
 export function parent(path: string): string | undefined {
-  const s = steps(path);
-  if (s === undefined || s.length === 0) return undefined;
-  return s.slice(0, -1).map(t => `/${t.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
+  return path !== "" && wellFormed(path) ? path.slice(0, path.lastIndexOf("/")) : undefined;
 }
 
-/** Whether `path` lies strictly below `within`: its steps start with all of `within`'s. */
+/** Whether `path` lies strictly below `within`: its steps start with all of `within`'s. False of a malformed path. */
 export function below(path: string, within: string): boolean {
-  const a = steps(path), b = steps(within);
-  return a !== undefined && b !== undefined && a.length > b.length && b.every((t, i) => a[i] === t);
+  return path.startsWith(`${within}/`) && wellFormed(path);
 }
