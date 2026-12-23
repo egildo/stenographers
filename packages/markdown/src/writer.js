@@ -41,11 +41,10 @@ export function outline(tree, text) {
   return { runs, siblings };
 }
 
+const parsed = (html) => { const t = globalThis.document.createElement('template'); t.innerHTML = html; return t.content; };
 // A value's entry: its one element, or null where it holds anything but one, white space aside.
 function elementOf(html) {
-  const t = globalThis.document.createElement('template');
-  t.innerHTML = html;
-  const [el, more] = [...t.content.childNodes].filter((n) => n.nodeType !== 3 || /\S/.test(n.data));
+  const [el, more] = [...parsed(html).childNodes].filter((n) => n.nodeType !== 3 || /\S/.test(n.data));
   return el?.nodeType === 1 && !more ? el : null;
 }
 
@@ -63,7 +62,7 @@ export function writeRun(text, run, value, file) {
   const used = new Set();
   let next = 0;
   const blocks = value.map(([html, was, same, prior = null, keep = false]) => {
-    const el = elementOf(html);
+    const el = parsed(html).firstElementChild;
     let j = -1;
     if (was != null) {
       j = bytes.findIndex((b, k) => k >= next && !used.has(k) && b === was);
@@ -71,7 +70,7 @@ export function writeRun(text, run, value, file) {
       if (j < 0) for (let k = next; k < olds.length; k++) if (!used.has(k) && sameKind(el, run.blocks[k])) { j = k; break; }
     }
     if (j >= 0) { used.add(j); next = j + 1; }
-    return { el, j, same: j >= 0 && same && bytes[j] === was, bytes: keep && prior != null ? prior : null, over: prior, firm: j >= 0 && sameKind(el, run.blocks[j]) };
+    return { el, j, same: j >= 0 && same && bytes[j] === was, bytes: keep && prior != null ? prior : null, over: prior, firm: j >= 0 && !!el && sameKind(el, run.blocks[j]) };
   });
   const out = writeFlow(blocks, { text, spans: olds, from: run.from, to: run.to, section: run.heading }, file);
   // A rule left first in the file would open frontmatter, so a line end goes before it.

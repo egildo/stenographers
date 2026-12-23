@@ -85,7 +85,7 @@ export function writeFlow(blocks, { text, spans, from = 0, to = text.length, col
       bytes = shift(bytes, p.column, column);
     }
     out += sep + bytes;
-    if (p.el) next.push([out.length - bytes.length, out.length]);
+    if ('el' in p) next.push([out.length - bytes.length, out.length]);
     last = p;
   }
   // The stretch ends as it did, on a blank line where something follows, and at the end of the text as the text did.

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseMarkdown } from '../src/parse.js';
 import { domOf } from '../src/html.js';
-import { markdownWriter, outline } from '../src/writer.js';
+import { markdownWriter, outline, writeRun } from '../src/writer.js';
 
 const markdown = { gfm: { autolinks: true, tables: true } };
 const encode = (s) => new TextEncoder().encode(s);
@@ -195,6 +195,9 @@ test('a heading may take an unused name, not one by which a path would come to n
 test('a value\'s entry is one block', () => {
   for (const html of ['<p>a</p><p>b</p>', '<p>a</p>b', 'bare', '', '<!-- alone -->', '<!-- c --><p>a</p>']) assert.equal(save('text\n', '', () => [add(html)]), 'edit-unrepresentable', html);
   assert.equal(save('text\n', '', () => [add('\n<p>a</p>\n')]), 'a\n');
+  // `writeRun` refuses nothing: bytes that stand are written, each with its span, whatever their HTML.
+  const run = outline(parseMarkdown('old\n'), 'old\n').runs.get('');
+  for (const html of ['a<p>b</p><p>c</p>', 'bare']) assert.deepEqual(writeRun('old\n', run, [[html, 'old', false, 'new', true]], {}), { text: 'new\n', spans: [[0, 3]] });
 });
 
 test('shifted: a list along the path changed length, for the first of a name too', () => {
