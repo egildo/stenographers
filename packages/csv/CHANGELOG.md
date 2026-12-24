@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A row added with a key cell that is no string is `edit-unrepresentable`.** A bigint there made `add` throw.
+
 ## 0.5.0 — 2026-12-24
 
 - **Breaking: a lone surrogate is `edit-unrepresentable`** in a cell, a row or a key. It was written as U+FFFD.

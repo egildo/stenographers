@@ -50,9 +50,10 @@ Each law is a *must*, and its name is the name of its test. A host (see The suit
    - After a `write` splice is applied, the path reads as the value written. When the value names its own path, as a Markdown heading names its section, the write moves it, and the host names the path to read.
    - After a `remove` splice the path is gone, or, where `shifted` says it is a position, another entry may stand there.
    - After an `add` splice the path reads as the value added.
+   - An `amend` of a staged value answers that value with the operation in it, and leaves the staged one as it was.
 5. **`locality`**.
    - A `write` splice lies inside the span `locate` gives for the edited path or for its parent.
-   - After any splice is applied, every listed path that is not the edited one, below it or above it reads as before. For a removal, the paths that `shifted` says are positions are excepted.
+   - After any splice is applied, every listed path that is not the edited one, below it or above it reads as before. For an adding or a removal, the paths that `shifted` says are positions are excepted: there, the entries of the list but the one added or removed are the same, in the same order.
    - What the host lists as read by no path, a comment say, is there after a write or an adding as many times as before. A removal may take what is attached to its entry. A value written whole replaces what stood inside it, comments and all, so a host lists what stands outside every value it edits.
 6. **`independent`**.
    - The splices of two writes, neither path at or below the other, do not overlap. Applied together, any number of them, each path reads as the value written, and every listed path unrelated to them all reads as before.
@@ -73,6 +74,7 @@ A host is:
 - `corpus`: documents `open` must take;
 - `read(bytes)`: the paths in a document and the value at each;
 - `edits(bytes)`: writes that must succeed, so that a writer that refuses everything fails. Each may name `at`, the path its value reads back at when the write moves it;
+- where `add` is declared and `remove` is not, `adds(bytes)`: entries that must be added, each by the path it is then read at;
 - optionally `rest(bytes)`: the strings a document holds that no path reads (its comments, its definitions) and that stand outside every value in `edits`, each as often as it stands there;
 - optionally `equal`: the equality of two values;
 - optionally `unreadable`: bytes to refuse as `open-unreadable`;
@@ -82,7 +84,8 @@ The suite adds to what the host hands over:
 
 - **Documents.** From the smallest document that has edits it makes up to three more, as other tools would save it: with a byte order mark, with CRLF line ends, with no line break at the end. Every law runs on them as on the rest, `read` and `edits` are asked about their own bytes, and a finding names the document it is about.
 - **Values.** At each path that has an edit it writes `1n` and a lone surrogate. The member may refuse either; it must not throw, and what it answers must read back by the host's `equal`.
-- **Removals.** Where `remove` is declared, it removes the listed paths and their parents, and where `add` is too, adds back each value the host reads there. The member may refuse a removal, but not all of them, and not the adding of what was there.
+- **Removals.** Where `remove` is declared, it removes the listed paths and their parents, and where `add` is too, adds back each value the host reads there. The member may refuse a removal, but not all of them, and not the adding of what was there. A removal that changes no byte has removed nothing.
+- **Amendments.** Where `amend` is declared, it sets each of the host's edits inside the value of its parent, where the host reads one, and none may be refused. Where no edit stands so, it sets one entry to the value it has.
 - **Pairs.** It takes the entries it removed two at a time, the nearest first, a hundred pairs of a document at most. It joins the two removals, one's adding back with the other's removal, and the two addings back. A pair that overlaps passes, and any other must read as `independent` says. Where one entry's removal moves the other's place in a list, only the removals are joined.
 
 It tries values and removals at no more than a hundred paths of a document, evenly from its first to its last. It joins no write with an adding or a removal, and no two addings to one list: those a member tries in its own tests.
@@ -106,3 +109,6 @@ This specification's version is the package's. A *normative* change alters what 
   - An array with a hole is not a value.
   - A known failure that no longer fails, a feature declared and never tried, and an `unreadable` that is not a `Uint8Array` are failures.
   - `below` and `parent` answer as before, and faster.
+- Unreleased, 0.5.0: normative, and it only adds.
+  - A removal is held to its entry where `shifted` answers true too: a splice that changes nothing, or that takes the entry beside it, is a failure.
+  - `add` is tried without `remove`, on what the host gives (`adds`). `amend` is tried. Either one declared and never tried is a failure.

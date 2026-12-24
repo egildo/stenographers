@@ -143,6 +143,7 @@ The writer answers for `.md` files unless `claims` says otherwise.
 Every code is a shared one. The writer reads the file again with the edit in it, and answers `edit-read-back` when
 
 - a block of another section would change, as when a definition it needs is deleted;
+- a section that is not below the one written would move under another. `## B` cannot be made `# B` where a `## C` follows, since C would go with it;
 - a path would come to name another section. A heading `A` cannot be renamed `B` where a `B` already follows;
 - a block would not read as given.
 

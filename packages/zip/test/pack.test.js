@@ -255,3 +255,24 @@ test('pack, fuzzed: 300 seeded random archives round-trip', async () => {
     assert.deepEqual(await pack(entries), z, `archive ${k}, again`);
   }
 });
+
+test('what is packed is what was given, whatever becomes of the buffers after', async () => {
+  const whole = Buffer.from('-' + 'abc'.repeat(500) + '-'), deflated = whole.subarray(1, -1), stored = Buffer.from(noise(64, seeded(7)));
+  const from = Buffer.from(await pack([{ name: 'kept', bytes: noise(300, seeded(8)) }, { name: 'old', bytes: bytes('old') }]));
+  const [kept] = archive(from).entries, entries = [kept, { name: 'stored', bytes: stored }, { name: 'a', bytes: deflated }, { name: 'b', bytes: Buffer.from(deflated) }];
+  const want = [['kept', Buffer.from(await content(from, kept))], ...given(entries.slice(1))];
+  const pending = pack(entries, { from });
+  for (const b of [whole, stored, entries[3].bytes, from]) b.fill(97);
+  assert.deepEqual(await readBack(await pending), want);
+});
+
+test('U+FEFF is a character of a name, first in it too', async () => {
+  const names = ['\uFEFF', '\uFEFFa.xml', 'a.xml', 'a\uFEFF.xml', '\uFEFF\uFEFFa.xml'];
+  const z = await pack(names.map((name) => ({ name, bytes: bytes('x') })));
+  assert.deepEqual(archive(z).entries.map((e) => e.name), names);
+  if (python) {
+    const file = path.join(tmp, 'mark.zip');
+    fs.writeFileSync(file, z);
+    assert.deepEqual(JSON.parse(execFileSync('python3', ['-I', '-c', 'import json, sys, zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))', file], { encoding: 'utf8' })), names);
+  }
+});

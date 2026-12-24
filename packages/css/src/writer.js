@@ -181,10 +181,14 @@ export function cssWriter({ claims = (location) => /\.css$/i.test(location) } = 
       const put = (parent, things, gone) => {
         const { nodes } = parent, top = parent === tree, { spell, step } = spelling(parent), edits = [], close = top ? tree.to : parent.to - 1;
         const after = [0, 1, 2].map((k) => nodes.findLast((c) => kind(c) === k) ?? nodes.findLast((c) => kind(c) < k));
-        for (const [anchor, group] of Map.groupBy(things.toSorted((a, b) => kind(a[1]) - kind(b[1])), ([, v]) => after[kind(v)])) {
+        // An `@import` counts only before every `@namespace` and rule, and a `@namespace` before every rule: each goes after the last of the statements that open the sheet and may stand before it.
+        const opening = (names) => { const i = nodes.findIndex((c) => kind(c) || !names.test(c.step)); return nodes.slice(0, i < 0 ? undefined : i).at(-1); };
+        const imports = top && opening(/^@(charset|layer|import)(?![-\w])/i), spaces = top && opening(/^@(charset|layer|import|namespace)(?![-\w])/i);
+        const place = ([k, v]) => (!top || kind(v) ? after[kind(v)] : /^@import(?![-\w])/i.test(k) ? imports : /^@namespace(?![-\w])/i.test(k) ? spaces : after[0]);
+        for (const [anchor, group] of Map.groupBy(things.toSorted((a, b) => kind(a[1]) - kind(b[1])), place)) {
           // Two edits that put things at one place are applied in any order. In the sheet that could leave an `@import` after its first rule, or a semicolon loose between two, and a browser drops what follows either: such a splice takes in what stands before it, so that the other overlaps it or comes after.
           const held = anchor?.from ?? back(close) - 1;
-          if (top && held >= tree.from && (anchor?.ended === false || (after[2] === anchor && kind(group[0][1]) === 0))) edits.push({ from: held, to: held, out: '' });
+          if (top && held >= tree.from && (anchor?.ended === false || (kind(group[0][1]) === 0 && (after[2] === anchor || (anchor && anchor === imports && anchor === spaces && /^@import/i.test(group[0][0])))))) edits.push({ from: held, to: held, out: '' });
           const near = anchor ?? nodes[0], indent = near ? indentAt(near.start) : top ? '' : indentAt(parent.from) + step;
           const spelled = group.map(([k, v]) => spell(k, v, indent) + (v instanceof Map ? '' : ';'));
           if (!near) {
@@ -193,8 +197,10 @@ export function cssWriter({ claims = (location) => /\.css$/i.test(location) } = 
             edits.push({ from, to: close, out: top ? (from > tree.from ? eol + eol : '') + spelled.join(eol + eol) + eol : spelled.map((s) => eol + indent + s).join('') + eol + indentAt(parent.from) });
           } else if (!anchor) {
             // Before the first, a rule in every case: a declaration in its block, an `@import` in the sheet.
-            const at = back(near.start);
-            edits.push(at === tree.from ? { from: at, to: at, out: spelled.join(eol) + eol + eol } : { from: at, to: at, out: spelled.map((s) => gap(near.start) + s).join('') });
+            const at = back(near.start), first = String.fromCodePoint(text.codePointAt(at));
+            // A `@namespace` takes in the character after it, so that an `@import` put here too comes before it.
+            if (top && /^@namespace/i.test(group[0][0])) edits.push({ from: at, to: at + first.length, out: (at === tree.from ? spelled.join(eol) + eol + eol : spelled.map((s) => gap(near.start) + s).join('')) + first });
+            else edits.push(at === tree.from ? { from: at, to: at, out: spelled.join(eol) + eol + eol } : { from: at, to: at, out: spelled.map((s) => gap(near.start) + s).join('') });
           } else {
             // Beside the first thing in the sheet, or beside another kind of thing in it, there is no gap to copy.
             const copied = !top || (back(anchor.start) > tree.from && group.every(([, v]) => kind(v) === kind(anchor)));

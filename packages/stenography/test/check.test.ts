@@ -208,13 +208,59 @@ const list = (slip?: Slip): Host => ({
 test("an entry removed is gone, the others stand, and it is there when added back, in a list whose positions move too", () => {
   passes(list());
   assert.match(failures(list("nothing"), "read-back")[0]!, /^document 0: removing \/0: it is still there$/);
-  assert.match(failures(list("first"), "locality")[0]!, /^document 0: adding \/1 back: \/0 does not read as before$/);
+  assert.match(failures(list("first"), "locality")[0]!, /^document 0: removing \/1: the entries beside it are not as before$/);
   assert.match(failures(list("appends"), "read-back")[0]!, /^document 0: adding \/0 back: \/0 does not read back as written$/);
   assert.match(failures(list("mute"), "read-back")[0]!, /^remove is declared, and nothing/);
   // A list that does not say its positions move is held to them.
   const still = listWriter(), { open } = still;
   still.open = (bytes) => { const o = open(bytes); if (o.ok) delete o.document.shifted; return o; };
   assert.match(failures({ ...list(), writer: still, features: ["add", "remove"] }, "locality")[0]!, /^document 0: removing \/0: \/1 does not read as before$/);
+});
+
+/** A list's host with some methods of each document replaced, and these features. */
+const patched = (features: Host["features"], patch: (d: WriterDocument, text: string) => Partial<WriterDocument>, more: Partial<Host> = {}): Host => {
+  const writer = listWriter(), { open } = writer;
+  writer.open = (bytes) => {
+    const o = open(bytes);
+    if (o.ok) { Object.assign(o.document, patch(o.document, latin.decode(bytes))); for (const f of ["add", "remove", "amend", "shifted"] as const) if (!features.includes(f)) delete o.document[f]; }
+    return o;
+  };
+  return { ...list(), writer, features, ...more };
+};
+
+test("a removal is held to its entry by itself, whatever `shifted` says", () => {
+  const removes = (patch: Parameters<typeof patched>[1]) => patched(["remove", "shifted"], patch);
+  passes(removes(() => ({})));
+  const inert = removes((d) => ({ remove: (p) => { const r = d.locate(p); return r.ok ? { ok: true, edit: { start: r.start, end: r.start, bytes: new Uint8Array() } } : r; }, shifted: () => true }));
+  assert.match(failures(inert, "read-back")[0]!, /^document 0: removing \/0: it is still there$/);
+  // The neighbour goes in its place: seen in a list of words apart, and beside two alike.
+  const { claims, open } = listWriter("first");
+  const wrongOne: Host = { ...list(), writer: { claims, open: (b) => { const o = open(b); if (o.ok) delete o.document.add; return o; } }, features: ["remove", "shifted"], corpus: [enc.encode("ada\nada\nbruno\n")] };
+  assert.match(failures(wrongOne, "locality")[0]!, /^document 0: removing \/2: the entries beside it are not as before$/);
+});
+
+test("add is tried by itself on what the host gives, and a method nobody could try is a failure", () => {
+  const adds = () => [{ path: "/0", value: "zoe" }];
+  passes(patched(["add", "shifted"], () => ({}), { adds }));
+  assert.deepEqual(failures(patched(["add", "shifted"], () => ({})), "read-back"), ["add is declared, and the host's `adds` give nothing that could be added"]);
+  const broken = () => { throw new Error("unwritten"); };
+  assert.match(failures(patched(["add", "shifted"], () => ({ add: broken }), { adds }), "read-back")[0]!, /^document 0: adding \/0: threw unwritten$/);
+  // It puts its word in and takes the last one out.
+  const drops = patched(["add", "shifted"], (_, text) => ({ shifted: () => true, add: (_p, v) => ({ ok: true, edit: { start: 0, end: text.length, bytes: enc.encode([v, ...wordsIn(text).slice(0, -1).map(w => w.value)].join("\n")) } }) }), { adds });
+  assert.match(failures(drops, "locality")[0]!, /^document 0: adding \/0: the entries beside it are not as before$/);
+});
+
+test("amend is tried inside the values that hold the host's edits", () => {
+  const whole = { read(bytes: Uint8Array) { const ws = wordsIn(latin.decode(bytes)).map(w => w.value); return { paths: ws.map((_, i) => `/${i}`), at: (p: string): EditData | undefined => p === "" ? ws : ws[Number(p.slice(1))] }; } };
+  type Amend = NonNullable<WriterDocument["amend"]>;
+  const amend: Amend = (s, o) => below(o.path, s.path) && o.op === "set" ? { inside: true, ok: true, value: (s.value as EditData[]).map((v, i) => i === Number(o.path.slice(1)) ? o.value : v) } : { inside: false };
+  const amends = (f: Amend) => patched(["amend"], () => ({ amend: f }), whole);
+  passes(amends(amend));
+  assert.match(failures(amends(() => { throw new Error("unwritten"); }), "read-back")[0]!, /^document 0: amending the root at \/0: threw unwritten$/);
+  assert.match(failures(amends((s, o) => below(o.path, s.path) ? { inside: true, ok: true, value: s.value } : { inside: false }), "read-back")[0]!, /it does not hold the value set$/);
+  assert.match(failures(amends(() => ({ inside: false })), "read-back")[0]!, /answered as outside it$/);
+  assert.match(failures(amends((s, o) => { if (!below(o.path, s.path)) return { inside: false }; (s.value as EditData[])[0] = "dora"; return { inside: true, ok: true, value: s.value }; }), "deterministic")[0]!, /the staged value was changed$/);
+  assert.match(failures(patched(["amend"], () => ({ amend })), "read-back")[0]!, /^amend is declared, and the host reads no value/);
 });
 
 // A format with a comma between two entries, as a JSON object has: `[a=1,b=2]`. The first entry put in and the last one

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking: an instance number past 9007199254740991 is refused**, at `open`, by `instances` and in a reference given. It was read as its neighbour, and a path could reach the wrong instance.
+- **Breaking: a file cut short inside its last `ENDSEC;` does not open**, nor one where another word begins with `ENDSEC`.
+- **U+FEFF first in a string is read as part of it.** It was dropped, so it could not be taken out.
+- **An integer past what a real holds is `edit-unrepresentable`** over a real. `write` answered `undefined`.
+
 ## 0.3.0 — 2026-12-24
 
 - **Breaking: an instance's `attributes` are read when first asked for**, by a getter. A spread, `JSON.stringify` and `structuredClone` leave them out.

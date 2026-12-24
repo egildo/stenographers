@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`pack` copies what it is given before it returns its promise.** A buffer used again while it was compressed gave an entry whose checksum did not match. It holds the entries' bytes twice meanwhile.
+- **U+FEFF first in a name is read as part of it**, as other readers do. It was dropped.
+
 ## 0.3.0 — 2026-12-24
 
 - **Breaking: `zipWriter` is gone.** A zip repeats every entry's size, checksum and place at its end, so any two edits of one overlap. `archive`, `content` and `pack` stay in `./writer`.

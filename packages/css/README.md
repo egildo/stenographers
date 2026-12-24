@@ -94,7 +94,7 @@ A path goes down the sheet by the text of each selector, at-rule and property as
 | `/@import url(x)` | a statement: an at-rule with no block | `null` |
 | `""` | the sheet | its whole text |
 
-`write` replaces a value: in a block given whole, only what differs changes. `add` puts a declaration after the last declaration of its block, a rule after the last rule and a statement after the last statement. `remove` takes a declaration, a rule or a statement, and `amend` makes a further edit inside a block that is staged and not yet saved. There is no `shifted`, since no path holds a position. The writer answers for `.css` files unless `claims` says otherwise.
+`write` replaces a value: in a block given whole, only what differs changes. `add` puts a declaration after the last declaration of its block, a rule after the last rule and a statement after the last statement, but an `@import` before any `@namespace` or rule and a `@namespace` before any rule, where a browser heeds them. `remove` takes a declaration, a rule or a statement, and `amend` makes a further edit inside a block that is staged and not yet saved. There is no `shifted`, since no path holds a position. The writer answers for `.css` files unless `claims` says otherwise.
 
 ## What happens to comments
 
@@ -119,7 +119,7 @@ A browser that meets an open quote or bracket loses the declarations after it, s
 
 It checks no value against its property and no selector against the page: `color: 12px` is written as asked. It reads plain CSS, neither SCSS nor Less. One of two rules with the same selector can be changed only by writing the sheet whole.
 
-It answers each edit against the sheet as opened and knows of no other. Something added or removed beside another can overlap it, as two `@import`s added to a sheet with no rule do, and a program that applies several edits refuses the second. In an empty file there is nothing to overlap: put an `@import` there before a rule.
+It answers each edit against the sheet as opened and knows of no other. Something added or removed beside another can overlap it, as two `@import`s added to a sheet with no rule do, and a program that applies several edits refuses the second. In an empty file there is nothing to overlap: put an `@import` there before a `@namespace`, and both before a rule.
 
 ## The reading underneath
 

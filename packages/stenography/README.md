@@ -168,7 +168,7 @@ A member has codes of its own only for situations that are none of these. `reaso
 | `independent` | writes of unrelated paths do not overlap, and are right together; an entry added or removed overlaps another edit or is right beside it |
 | `refusal` | what cannot be done is refused, with the shared codes |
 
-The suite adds its own trials to the host's. It saves a document again with a byte order mark, with CRLF and with no last line break, writes values no host thought of, and removes entries and puts them back, one by one and in pairs.
+The suite adds its own trials to the host's. It saves a document again with a byte order mark, with CRLF and with no last line break, writes values no host thought of, and removes entries and puts them back, one by one and in pairs. It makes the host's edits inside a staged value where there is `amend`, and a writer with `add` and no `remove` is given entries to add by the host's `adds`.
 
 It reads with the reader the host gives it, so it shows that a member agrees with itself. That the member agrees with the format is for its own tests to show, with a reader somebody else wrote.
 

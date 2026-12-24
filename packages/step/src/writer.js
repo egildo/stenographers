@@ -8,7 +8,7 @@ const raw = (text) => {
   for (let i = 0; i < out.length; i++) { const c = text.charCodeAt(i); out[i] = c < 128 ? c : PAGE.indexOf(text[i]); }
   return out;
 };
-const utf8 = new TextDecoder(); // a string's own bytes
+const utf8 = new TextDecoder('utf-8', { ignoreBOM: true }); // a string's own bytes: U+FEFF first in one is a character of it, not a file's mark
 
 const REFERENCE = /#\d+/y;
 const REAL = /[+-]?\d+\.\d*(?:E[+-]?\d+)?/y;
@@ -43,6 +43,12 @@ export function instances(bytes) {
 function parse(bytes) {
   const text = latin.decode(bytes);
   const fail = (what, at) => { throw new SyntaxError(`${what}, at byte ${at}`); };
+  // The number a reference token names. One past what a double holds exactly would be read as its neighbour, and is refused.
+  const numbered = (from, to) => {
+    const n = Number(text.slice(from + 1, to));
+    if (n > Number.MAX_SAFE_INTEGER) fail(`${text.slice(from, to)}, a number past ${Number.MAX_SAFE_INTEGER}`, from);
+    return n;
+  };
   const past = (re, i) => { re.lastIndex = i; return re.test(text) ? re.lastIndex : 0; }; // the offset after a token at i, or 0
   const read = (n) => {
     switch (n.kind) {
@@ -109,7 +115,7 @@ function parse(bytes) {
       return n;
     }
     let j;
-    if ((j = past(REFERENCE, i))) return node('reference', i, j);
+    if ((j = past(REFERENCE, i))) { if (j - i > 16) numbered(i, j); return node('reference', i, j); }
     if ((j = past(ENUMERATION, i))) return node('enumeration', i, j);
     if ((j = past(REAL, i))) return node('real', i, j);
     if ((j = past(INTEGER, i))) return node('integer', i, j);
@@ -141,10 +147,14 @@ function parse(bytes) {
   const byNumber = new Map();
   for (;;) {
     i = skip(i);
-    if (text.startsWith('ENDSEC', i)) break;
+    const close = past(WORD, i);
+    if (text.slice(i, close) === 'ENDSEC') {
+      if (text[skip(close)] !== ';') fail('a DATA; section left open', i);
+      break;
+    }
     const from = i;
     if (!(i = past(REFERENCE, from))) fail('no instance', from);
-    const number = Number(text.slice(from + 1, i));
+    const number = numbered(from, i);
     if (byNumber.has(number)) fail(`#${number} names two instances`, from);
     i = skip(i);
     if (text[i] !== '=') fail('an instance number with no =', from);
@@ -233,7 +243,7 @@ const agree = (n, v) => {
   return old === v;
 };
 const isReference = (v) => v instanceof Map && v.size === 1 && v.has('#');
-const isNumber = (x) => (typeof x === 'number' && Number.isInteger(x) && x > 0) || (typeof x === 'bigint' && x > 0n); // an instance's number
+const isNumber = (x) => (typeof x === 'number' && Number.isSafeInteger(x) && x > 0) || (typeof x === 'bigint' && x > 0n && x <= Number.MAX_SAFE_INTEGER); // an instance's number
 
 /** A value's bytes, or the refusal. The old token decides where the value's own type cannot: a number over an integer is an integer, a string over an enumeration is an enumeration. */
 const spell = (v, old) => {
@@ -244,7 +254,7 @@ const spell = (v, old) => {
     if (old?.kind !== 'integer') return real(v);
     return Number.isInteger(v) ? String(BigInt(v)) : refuse('edit-unrepresentable', `${v} has a fraction, and the old value is an integer`);
   }
-  if (typeof v === 'bigint') return old?.kind === 'real' ? real(Number(v)) : String(v);
+  if (typeof v === 'bigint') return old?.kind !== 'real' ? String(v) : real(Number(v)) ?? refuse('edit-unrepresentable', 'an integer past what a real holds');
   if (typeof v === 'string') {
     if (old?.kind !== 'enumeration') return string(v);
     return NAME.test(v) ? `.${v}.` : refuse('edit-unrepresentable', `${JSON.stringify(v)} is not an enumeration's name`);
@@ -260,7 +270,7 @@ const spell = (v, old) => {
     return `(${out.join(',')})`;
   }
   const [[k, x]] = v.size === 1 ? v : [['']];
-  if (k === '#') return isNumber(x) ? `#${BigInt(x)}` : refuse('edit-unrepresentable', 'a reference is a Map of one entry, # to a whole number from 1');
+  if (k === '#') return isNumber(x) ? `#${BigInt(x)}` : refuse('edit-unrepresentable', 'a reference is a Map of one entry, # to a whole number from 1 that a double holds exactly');
   if (!NAME.test(k)) return refuse('edit-unrepresentable', 'a typed value is a Map of one entry whose key is a keyword');
   const s = spell(x, old?.kind === 'typed' && old.keyword === k ? old.inner : undefined);
   return typeof s === 'string' ? `${k}(${s})` : s;

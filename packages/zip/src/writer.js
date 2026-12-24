@@ -4,7 +4,7 @@
 const MiB = 2 ** 20;
 // The high half of code page 437, the encoding APPNOTE gives a name whose UTF-8 flag (bit 11) is not set.
 const CP437 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0';
-const utf8 = new TextDecoder('utf-8', { fatal: true });
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // U+FEFF first in a name is a character of it
 const CRC = Int32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
 const crc32 = (b) => { let c = ~0; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return ~c >>> 0; };
 
@@ -123,6 +123,7 @@ const put = (b, u32, u16 = {}) => { const v = new DataView(b.buffer); for (const
  * A new zip of `entries`, in their order. Each is new, or copied out of the zip `from`.
  * New: `{ name, bytes, modified }`, `bytes` a Uint8Array (a directory, its name ending in `/`, may leave it out, and holds none), `modified` a Date or left out. Deflated by the platform's CompressionStream where that makes it smaller, else stored; its CRC-32 written. A name not pure ASCII is written in UTF-8 with bit 11 set; one in ASCII with it clear, as code page 437 and UTF-8 read ASCII alike. A time is written only when given, as its UTC date and time to the even second below, which readers take as their local time; else the DOS epoch, 1980-01-01 00:00:00.
  * Copied: an entry `archive` gave for `from`, with no `bytes`. Its span and its central record go as they stand, its name, time, attributes, extra fields and comment with them; only the record's offset is written. Nothing is inflated, so its CRC-32 is carried and not checked. `from`'s own comment, and what stands in it outside its entries, is not copied.
+ * `entries`, their bytes and `from` are read before `pack` returns its promise, and may be changed after.
  * Every other field is ignored, so an entry `archive` gave is written anew as `{ ...entry, bytes }`. No zip64, no encryption, one disk, no comment: the same entries give the same bytes, on one platform. The zip is read by `archive` before it is given.
  * Rejects with a TypeError on what is not of these types; with a RangeError on a new name that is empty, has a `\`, a NUL, a `..` step or a lone surrogate, starts with `/` or a drive letter or is longer than 65535 bytes, on a name given twice, a directory with bytes, a time before 1980 or after 2107, an entry to copy that is not `from`'s or is given a time, entries holding more than `limit` bytes together, and an archive zip64 would need; with a SyntaxError on a `from` that `archive` does not read, and on bytes that would make the zip one it does not.
  * @param {{ name: string, bytes?: Uint8Array, modified?: Date }[]} entries
@@ -149,7 +150,7 @@ export async function pack(entries, { limit = 256 * MiB, from } = {}) {
       if (!e || e.from !== x.from || e.to !== x.to || e.crc !== x.crc) throw say('not an entry of the archive given as from');
       if (modified !== undefined) throw say('copied, with its own time: give its bytes to write another');
       hold(e.size);
-      return { local: [from.subarray(e.from, e.to)], central: new Uint8Array(from.subarray(e.at.central.from, e.at.central.to)) };
+      return { local: [new Uint8Array(from.subarray(e.from, e.to))], central: new Uint8Array(from.subarray(e.at.central.from, e.at.central.to)) };
     }
     if (!(bytes instanceof Uint8Array)) throw new TypeError(`${JSON.stringify(name)}: its bytes are a Uint8Array`);
     if (modified !== undefined && !(modified instanceof Date)) throw new TypeError(`${JSON.stringify(name)}: its time is a Date`);
@@ -170,7 +171,8 @@ export async function pack(entries, { limit = 256 * MiB, from } = {}) {
     }
     hold(bytes.length);
     if (bytes.length >= 0xffffffff) throw say('an entry zip64 would need, not written');
-    return { name, raw, bytes, time, date };
+    // Copied, as an entry out of `from` is: the caller may use its buffers again while this one compresses.
+    return { name, raw, bytes: new Uint8Array(bytes), time, date };
   });
   if (parts.length >= 0xffff) throw new RangeError(`${parts.length} entries, which zip64 would need, not written`);
   for (const p of parts) {

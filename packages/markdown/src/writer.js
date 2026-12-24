@@ -112,7 +112,7 @@ const inDirective = (n, within = false) => (within && /efinition$/.test(n.type))
 const said = (n) => JSON.stringify(n, (k, v) => (k === 'position' ? undefined : v));
 
 /**
- * What the file would say with a run written so, read back: the reason to refuse, or null. Every block outside the run must say what it said, the run's own must be the value's, and no path may come to name another section, but where the section is deleted and a namesake takes its place.
+ * What the file would say with a run written so, read back: the reason to refuse, or null. Every block outside the run must say what it said, the run's own must be the value's, no path may come to name another section, but where the section is deleted and a namesake takes its place, and none outside the section may be lost, as a sibling's is when a heading promoted takes it in.
  * @param {{ text: string, tree: object, runs: Map<string, object>, behind: (piece: string) => string, late: boolean, markdown?: import('./parse.js').Markdown }} file the file as it was opened; `behind`, the definitions a piece of it needs, `late`, whether one of them stands in a directive
  * @param {object} run
  * @param {Parameters<typeof writeRun>[2]} value
@@ -147,9 +147,11 @@ function unread({ text, tree, runs, behind, late, markdown }, run, value, { text
   if (!mine || far || defined(mine) !== defined(tree.children.slice(before.length, tree.children.length - after.length))) mine = read(before, after);
   if (!mine) return 'the file would not read back as the section written and the rest as it was';
   const names = outline({ children: [...before, ...mine, ...after] }, full).runs;
+  const own = [...runs].find(([, r]) => r === run)[0];
   for (const [path, r] of value.length ? runs : []) {
     const heading = names.get(path)?.blocks[0];
     if (path && heading && heading !== r.blocks[0] && !(r === run && mine.includes(heading))) return `${JSON.stringify(path)} would name another section`;
+    if (path && !heading && r !== run && !path.startsWith(`${own}/`)) return `${JSON.stringify(path)} would name nothing: its section would move under another`;
   }
   return null;
 }
