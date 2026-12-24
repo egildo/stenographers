@@ -2,15 +2,15 @@
 
 ## 0.5.0 — unreleased
 
-- **Breaking: a lone surrogate is refused**, in a cell, a row, a key and a new row, as `edit-unrepresentable`. It was written as U+FFFD and answered as a success.
-- **Breaking: an array with a hole is no value** and throws a `TypeError`, as a plain object does; it was refused.
-- **Breaking: `table` leaves a byte order mark out of the first header** when the caller's text kept one. The first record then starts at 1, and every offset still counts from the start of the text given.
-- **Breaking: Node 22 or later**, as `engines` says.
-- **A byte order mark is counted.** Excel opens a CSV it saves as UTF-8 with one, and every splice fell three bytes early, over the end of the cell before. The mark stays in the file.
-- **A new row takes the line ending of the header record**, and so does `table`'s `eol`. It was the first break in the file, which may stand inside a quoted header.
-- **In a file of one column, a cell emptied or a row added with an empty key is written `""`.** It left a blank line, which at the end of the file was no row at all and which many readers skip elsewhere. A blank line already there keeps its bytes.
-- **A last row removed leaves a blank row before it where it was.** With no line ending of its own it took the blank row's.
-- **A removal that would join two line endings into one is refused** as `edit-read-back`: a row between a carriage return and a line feed, in a file that mixes them, took the blank row after it along.
+- **Breaking: a lone surrogate is `edit-unrepresentable`** in a cell, a row or a key. It was written as U+FFFD.
+- **Breaking: an array with a hole throws a `TypeError`**, as a plain object does. It was refused.
+- **Breaking: `table` leaves a byte order mark out of the first header.** Offsets still count from the start of the text given.
+- **Breaking: Node 22 or later.**
+- **A byte order mark is counted.** Every edit of a file that Excel saved as UTF-8 landed three bytes early.
+- **A new row takes the header's line ending**, and `table`'s `eol` is the same. It was the first break in the file, which may stand inside a quoted header.
+- **In a file of one column an empty cell is written `""`.** It left a blank line, which many readers skip.
+- **Removing the last row leaves a blank row before it where it was.**
+- **A removal that would join two line endings into one is `edit-read-back`.** It took a blank row along.
 - **Quoted cells, and rows that share a key, read faster.**
 
 ## 0.4.0 — 2026-11-08

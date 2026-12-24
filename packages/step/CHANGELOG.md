@@ -2,20 +2,13 @@
 
 ## 0.3.0 — unreleased
 
-- **Breaking: an instance's `attributes` are read when first asked for**, by a getter, and kept. Spreading an instance,
-  `JSON.stringify` and `structuredClone` leave them out. The whole file is still checked first: `open` and `instances`
-  refuse what they refused, in the same words.
-- **Breaking: a value nested over 500 deep is refused**, at `open` and by `instances`. Some 4,000 deep, a write overflowed
-  the stack.
-- **Breaking: an array with a hole is not a value** and throws a `TypeError`. Over a list as long, it passed for the value
-  already there.
-- **Breaking: Node 22 or later**, as `engines` says.
-- **What was read goes back as the bytes it was.** A file that holds a letter beyond ASCII as it is, in UTF-8 or any other
-  encoding, had it changed by a write of the value already there; a list with such a member could not be edited; and a
-  comment inside a member kept was changed without a word.
-- **Opening is faster and holds a fraction of the memory**, since no attribute is kept until it is asked for.
-- **`remove` no longer reads the file again.**
-- **`add` at a number no double holds is refused** as `edit-read-back`. It was written, and read as another number.
+- **Breaking: an instance's `attributes` are read when first asked for**, by a getter. A spread, `JSON.stringify` and `structuredClone` leave them out.
+- **Breaking: a value nested more than 500 deep is refused**, at `open` and by `instances`. One some thousands deep overflowed the stack.
+- **Breaking: an array with a hole throws a `TypeError`.** Over a list as long, it passed for the value already there.
+- **Breaking: Node 22 or later.**
+- **What was read goes back as the bytes it was**, letters beyond ASCII and comments inside a list included.
+- **`add` at a number no double holds is `edit-read-back`.** It was read back as another number.
+- **Opening is faster and holds less memory**, and `remove` no longer reads the file again.
 
 ## 0.2.0 — 2026-12-01
 

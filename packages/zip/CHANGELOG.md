@@ -2,18 +2,11 @@
 
 ## 0.3.0 — unreleased
 
-- **Breaking: `zipWriter` is gone.** A zip's directory repeats every entry's checksum, sizes and offset at the end of the
-  file, so any two edits of one overlap, and the contract's law of independence is false of the format. It wrote nothing.
-  The package is a reader and a packer: `archive`, `content` and `pack`, from the same `./writer`.
-- **Breaking: Node 22 or later**, as `engines` says.
-- **`pack` copies what nobody edited.** `pack(entries, { from })`: an entry `archive` gave for the zip `from`, with no
-  `bytes`, is copied, its span and its central record as they stand, its time, attributes, extra fields and comment with
-  them; only its offset changes. Its name is not checked as a new one's is, since nobody here wrote it. Its checksum is
-  carried, not verified: a damaged entry is copied damaged, where giving its bytes would have found it. An entry that is
-  not `from`'s, or is given a `modified`, is refused with a RangeError.
-- **`pack` reads its zip with `archive` before giving it.** Bytes stored at its end that read as a second end record, which
-  it wrote and `archive` refused, are refused with a SyntaxError.
-- **`content` gives bytes of its own out of a Buffer too.** Of a stored entry it gave a view of the zip.
+- **Breaking: `zipWriter` is gone.** A zip repeats every entry's size, checksum and place at its end, so any two edits of one overlap. `archive`, `content` and `pack` stay in `./writer`.
+- **Breaking: Node 22 or later.**
+- **`pack` copies what nobody edited.** With `{ from }`, an entry `archive` gave and that has no `bytes` goes in as it stands, its time, attributes and comment with it. Its checksum is carried, not checked.
+- **`pack` reads its zip with `archive` before giving it**, and rejects with a `SyntaxError` where stored bytes at the end would read as a second end record.
+- **`content` gives bytes of its own out of a `Buffer` too.** Of a stored entry it gave a view of the zip.
 - **CRC-32 is faster.**
 
 ## 0.2.0 — 2026-12-10
