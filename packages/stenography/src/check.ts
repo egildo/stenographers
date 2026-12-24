@@ -1,7 +1,7 @@
 // The laws, checked against a member's host: plain data in, findings out (spec.md, "The laws"). `run` turns them
 // into node:test tests; this file has no test runner of its own, so the suite can check itself.
 
-import { FEATURES, below, parent, type EditData, type Feature, type Splice, type Writer, type WriteResult, type WriterDocument } from "./index.ts";
+import { FEATURES, below, parent, steps, type EditData, type Feature, type Splice, type Writer, type WriteResult, type WriterDocument } from "./index.ts";
 
 export type Law = "shape" | "deterministic" | "identity" | "read-back" | "locality" | "independent" | "refusal";
 export const LAWS: readonly Law[] = ["shape", "deterministic", "identity", "read-back", "locality", "independent", "refusal"];
@@ -17,6 +17,8 @@ export interface Host {
   read(bytes: Uint8Array): { paths: readonly string[]; at(path: string): EditData | undefined } | undefined;
   /** Writes that must succeed in a document; `at` names the path the value reads back at when the write moves it (default `path`). */
   edits(bytes: Uint8Array): readonly { path: string; value: EditData; at?: string }[];
+  /** Entries `add` must put in a document, each by the path it is then read at. Needed where `add` is declared and `remove` is not. */
+  adds?(bytes: Uint8Array): readonly { path: string; value: EditData }[];
   /** The strings a document holds that no path reads (its comments, its definitions), each as often as it stands there: those outside every value in `edits`, since a value written whole replaces what stood inside it. */
   rest?(bytes: Uint8Array): readonly string[];
   /** The member's meaning; default structural. */
@@ -28,6 +30,8 @@ export interface Host {
 }
 
 export type Finding = { law: Law; failures: string[]; skip?: string };
+
+type View = NonNullable<ReturnType<Host["read"]>>;
 
 /** A value written at `path`, to be read at `at`; with no value, the path was removed. */
 type Written = { path: string; value?: EditData; at?: string };
@@ -86,7 +90,7 @@ export function check(host: Host): Finding[] {
     }
   } else fail("shape", "no document in the corpus opened");
 
-  const tried = { remove: 0, add: 0 };
+  const tried = { remove: 0, add: 0, amend: 0 };
   for (const { at, bytes, copy, doc, view, edits } of opened) guard("shape", `${at}: the host`, () => {
     if (!doc || !view) return;
     const was = new Map(view.paths.map(p => [p, view.at(p)]));
@@ -121,6 +125,15 @@ export function check(host: Host): Finding[] {
       });
       return count() === before;
     };
+
+    // The listed values right under a path's parent, in order, `but` the one at a path.
+    const under = (v: View, path: string, but?: string) => v.paths.filter(p => p !== but && parent(p) === parent(path)).map(p => v.at(p) ?? null);
+    // Where the member says that an entry is a position, `moved` lets every value of its list read as another. What stands
+    // beside the entry must still be there, all of it and in order.
+    const stands = (where: string, now: Uint8Array, path: string, put: boolean) => guard("locality", where, () => {
+      const after = host.read(now);
+      if (after && !equal(under(after, path, put ? path : undefined), under(view, path, put ? undefined : path))) fail("locality", `${where}: the entries beside it are not as before`);
+    });
 
     // deterministic: a second opening answers the same; the caller's bytes are left as they were
     guard("deterministic", at, () => {
@@ -160,6 +173,43 @@ export function check(host: Host): Finding[] {
         if (now) holds(where, now, [{ path, value }]);
       });
     }
+    // an amendment: a staged value with one of the edits inside it, the staged one left as it was
+    // (where no edit stands inside a value the host reads, the first entry that does is set to what it holds)
+    const inner = (e: { path: string; value: EditData }): { path: string; up: string; value: EditData; set: EditData; want: EditData }[] => {
+      const up = parent(e.path), step = steps(e.path)?.at(-1), value = up === undefined ? undefined : view.at(up);
+      if (up === undefined || step === undefined || value === undefined) return [];
+      if (value instanceof Map) return value.has(step) ? [{ path: e.path, up, value, set: e.value, want: new Map([...value, [step, e.value]]) }] : [];
+      if (!Array.isArray(value) || !/^(0|[1-9]\d*)$/.test(step) || Number(step) >= value.length) return [];
+      return [{ path: e.path, up, value, set: e.value, want: value.map((v: EditData, i) => i === Number(step) ? e.value : v) }];
+    };
+    const amended = !doc.amend ? [] : edits.flatMap(inner);
+    if (doc.amend && !amended.length) amended.push(...[...was].flatMap(([path, value]) => value === undefined ? [] : inner({ path, value })).slice(0, 1));
+    for (const { path, up, value, set, want } of amended) {
+      const where = `${at}: amending ${named(up)} at ${path}`;
+      guard("read-back", where, () => {
+        const staged = { path: up, value }, before = structuredClone(value), r = doc.amend!(staged, { op: "set", path, value: set });
+        if (!r.inside) return fail("read-back", `${where}: answered as outside it`);
+        if (!r.ok) return fail("read-back", `${where} was refused: ${r.reason}`);
+        tried.amend++;
+        if (!equal(r.value, want)) fail("read-back", `${where}: it does not hold the value set`);
+        if (staged.path !== up || !same(staged.value, before)) fail("deterministic", `${where}: the staged value was changed`);
+        if (doc.amend!({ path, value: set }, { op: "set", path: up, value }).inside) fail("read-back", `${where}: its parent is answered as inside it`);
+      });
+    }
+    // an entry the host gives to add
+    if (doc.add) for (const e of host.adds?.(bytes) ?? []) {
+      const where = `${at}: adding ${e.path}`;
+      guard("read-back", where, () => {
+        const r = coded(where, doc.add!(e.path, e.value));
+        if (!r.ok) return fail("read-back", `${where} was refused as ${r.code}`);
+        const now = applied(where, bytes, r.edit);
+        if (!now) return;
+        tried.add++;
+        const o = w.open(new Uint8Array(now));
+        if (!o.ok) return fail("read-back", `${where}: the document no longer opens`);
+        if (holds(where, now, [e], { moved: p => doc.shifted?.(p, o.document) ?? false })) stands(where, now, e.path, true);
+      });
+    }
     // and per entry, removed and then added back. A removal may take what is attached to its entry, a comment say, so
     // `rest` is not asked of it; an adding is compared with the document as first opened, where no position has moved.
     // `cuts` keeps those right alone, with the value of each that is right added back too.
@@ -170,10 +220,12 @@ export function check(host: Host): Finding[] {
         const r = coded(where, doc.remove!(path)), cut = r.ok && applied(where, bytes, r.edit);
         if (!cut) return;
         tried.remove++;
+        if (bytesEqual(cut, bytes)) return fail("read-back", `${where}: it is still there`);
         const o = w.open(new Uint8Array(cut));
         if (!o.ok) return fail("read-back", `${where}: the document no longer opens`);
         const value = view.at(path), entry: typeof cuts[number] = { path, r, cut, left: o.document };
         if (holds(where, cut, [{ path }], { kept: new Map(), moved: p => doc.shifted?.(p, o.document) ?? false })) cuts.push(entry);
+        if (doc.shifted?.(path, o.document) && view.paths.includes(path)) stands(where, cut, path, false);
         if (value === undefined || !o.document.add) return;
         tried.add++;
         const a = coded(back, o.document.add(path, value));
@@ -227,7 +279,8 @@ export function check(host: Host): Finding[] {
   if (host.features.includes("remove")) {
     if (!tried.remove) fail("read-back", "remove is declared, and nothing in the corpus could be removed");
     else if (host.features.includes("add") && !tried.add) fail("read-back", "add is declared, and the host reads no value at an entry removed, to add back");
-  }
+  } else if (host.features.includes("add") && !tried.add) fail("read-back", "add is declared, and the host's `adds` give nothing that could be added");
+  if (host.features.includes("amend") && !tried.amend) fail("read-back", "amend is declared, and the host reads no value with an entry in it to amend");
 
   // refusal: wrong types throw a TypeError; data problems refuse with the shared code
   const sample = opened.find(o => o.edits.length);
