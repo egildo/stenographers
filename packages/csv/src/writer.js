@@ -149,7 +149,8 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
             if (s.length !== 1) return refuse('edit-unrepresentable', 'only a row is added; a column is not added one cell at a time');
             if (byKey.has(s[0])) return refuse('edit-target-exists', `a row whose key cell is ${JSON.stringify(s[0])} is already there`);
             if (!(value instanceof Map)) return refuse('edit-unrepresentable', 'a row is a Map from header to string');
-            if (value.has(columns[k]) && value.get(columns[k]) !== s[0]) return refuse('edit-read-back', `the row's key cell ${JSON.stringify(value.get(columns[k]))} is not its path ${JSON.stringify(s[0])}`);
+            const given = value.get(columns[k]); // one that is no string is refused by `rowBytes`
+            if (typeof given === 'string' && given !== s[0]) return refuse('edit-read-back', `the row's key cell ${JSON.stringify(given)} is not its path ${JSON.stringify(s[0])}`);
             const out = rowBytes(new Map([[columns[k], s[0]], ...value]));
             if (out.ok === false) return out;
             const [before, last] = [records.at(-2), records.at(-1)];

@@ -265,3 +265,12 @@ test('random files: an edit changes the one record it names and no other', (t) =
   const read = JSON.parse(execFileSync('python3', ['-I', '-c', PYTHON], { input: JSON.stringify(results), maxBuffer: 1 << 28 }));
   results.forEach((text, i) => assert.deepEqual(table(text).records.map((r) => (r.from === r.to ? [] : r.cells.map((c) => c.value))), read[i], JSON.stringify(text)));
 });
+
+test('a row added with a key that is no string is refused, and not thrown at', () => {
+  for (const [key, text] of [[undefined, 'id,v\na,10\n'], ['id', 'v,id\n10,a\n']]) {
+    const { document } = csvWriter({ key }).open(new TextEncoder().encode(text));
+    for (const id of [1n, [1n], null, 1, new Map()]) assert.equal(document.add('/b', new Map([['id', id]])).code, 'edit-unrepresentable');
+    assert.equal(document.add('/b', new Map([['id', 'c']])).code, 'edit-read-back');
+    assert.ok(document.add('/b', new Map([['id', 'b']])).ok);
+  }
+});
