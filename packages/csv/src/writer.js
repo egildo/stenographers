@@ -75,7 +75,7 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
       for (const r of rows) { const v = r.cells[k]?.value, same = byKey.get(v); if (same) same.push(r); else byKey.set(v, [r]); }
       // ponytail: O(n) per offset, half a millisecond a write at 1 MB; a table of offsets if thousands of cells are ever written at once.
       const byte = (i) => encoder.encode(text.slice(0, i)).length;
-      const splice = (from, to, out) => (out.isWellFormed() ? { ok: true, edit: { start: byte(from), end: byte(to), bytes: encoder.encode(out) } } : refuse('edit-unrepresentable', 'UTF-8 has no form for a lone surrogate'));
+      const splice = (from, to, out) => (out.isWellFormed() ? { ok: true, edit: { start: byte(from), end: byte(to), bytes: encoder.encode(out) } } : refuse('edit-unrepresentable', 'the value holds a lone surrogate, which UTF-8 does not write'));
       // The row a key names, or the refusal.
       const row = (key) => {
         const found = byKey.get(key);
