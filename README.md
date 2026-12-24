@@ -103,7 +103,7 @@ console.log(save('room.json', '/desks', 4));
 - **A refusal** can stand in place of any answer: a `code` for the program and a `reason` for people. The common codes are the same in every package.
 - **A path** is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)). `/open/1` is the second item of `open`, and each format says what its steps name.
 
-The program reads and writes the files. An edit is always against the bytes as opened, so a program can ask for several, apply them from the last to the first and open the result before it saves.
+The program reads and writes the files. An edit is always against the bytes as opened, so a program can ask for several, refuse one that overlaps another (`a.start < b.end && b.start < a.end`), apply the rest from the last to the first and open the result before it saves.
 
 ## Write your own
 
