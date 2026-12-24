@@ -8,7 +8,7 @@ const raw = (text) => {
   for (let i = 0; i < out.length; i++) { const c = text.charCodeAt(i); out[i] = c < 128 ? c : PAGE.indexOf(text[i]); }
   return out;
 };
-const utf8 = new TextDecoder(); // a string's own bytes
+const utf8 = new TextDecoder('utf-8', { ignoreBOM: true }); // a string's own bytes: U+FEFF first in one is a character of it, not a file's mark
 
 const REFERENCE = /#\d+/y;
 const REAL = /[+-]?\d+\.\d*(?:E[+-]?\d+)?/y;

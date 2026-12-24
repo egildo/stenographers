@@ -366,3 +366,12 @@ test('an instance number past what a double holds exactly is refused, and never 
   assert.ok(!document.add('/#9007199254740993', new Map([['X', [1]]])).ok);
 });
 
+test('U+FEFF first in a string is a character of it, written as itself or escaped', () => {
+  const value = (s) => instances(encoder.encode(`DATA;#1=X('${s}');ENDSEC;`))[0].attributes[0].value;
+  assert.equal(value('\uFEFFOak'), '\uFEFFOak');
+  assert.equal(value('\\X2\\FEFF\\X0\\Oak'), '\uFEFFOak');
+  const bytes = encoder.encode("DATA;#1=X('\uFEFFOak');ENDSEC;");
+  assert.equal(edited(bytes, ['/#1/0', 'Oak']), "DATA;#1=X('Oak');ENDSEC;");
+  assert.equal(edited(bytes, ['/#1/0', '\uFEFFOak']), "DATA;#1=X('\uFEFFOak');ENDSEC;");
+});
+
