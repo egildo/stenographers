@@ -65,7 +65,8 @@ values with, and the equality they compare by.
    After any splice is applied, every listed path that is not the edited one, below it or above it reads as
    before, but for a removal the paths that `shifted` says are positions. What the host lists as read by no path, a
    comment say, is there after a write or an adding as many times as before; a removal may take what is attached to
-   its entry.
+   its entry. A value written whole replaces what stood inside it, comments and all, so a host lists what stands
+   outside every value it edits.
 6. **`independent`**. Splices for two paths, neither below the other, do not overlap. Applied together, any number
    of them, each path reads as the value written, and every listed path unrelated to them all reads as before.
 7. **`refusal`**. A value that is not `EditData`, or a path that is not a string, throws a `TypeError`. A
@@ -91,8 +92,8 @@ failures, or the reason it is skipped) and registers nothing. A host is:
 - `read(bytes)`: the paths in a document and the value at each;
 - `edits(bytes)`: writes that must succeed, so a writer that refuses everything fails; each may name `at`, the
   path its value reads back at when the write moves it;
-- optionally `rest(bytes)`: the strings a document holds that no path reads (its comments, its definitions), each
-  as often as it stands there;
+- optionally `rest(bytes)`: the strings a document holds that no path reads (its comments, its definitions) and
+  that stand outside every value in `edits`, each as often as it stands there;
 - optionally `equal`, `unreadable` (bytes to refuse as `open-unreadable`), and `known`: laws the member
   knowingly fails, each with its reason, reported as skips. A law listed there that no longer fails is a failure.
 
@@ -134,4 +135,4 @@ every change into one of the two.
   - An array with a hole is not a value.
   - A known failure that no longer fails, a feature declared and never tried, and an `unreadable` that is not a
     `Uint8Array` are failures.
-  - `below` and `parent` answer as before, some fifty times faster.
+  - `below` and `parent` answer as before, and faster.

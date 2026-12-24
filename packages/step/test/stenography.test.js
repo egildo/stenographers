@@ -42,6 +42,11 @@ run({
   corpus: ['native.ifc', 'awkward.ifc'].map((f) => fs.readFileSync(path.join(dir, f))),
   read,
   equal,
+  // The comments outside every value: a list written whole replaces those between its members.
+  rest(bytes) {
+    const inside = [...values(bytes).values()];
+    return [...Buffer.from(bytes).toString('latin1').matchAll(/'(?:[^']|'')*'|"[^"]*"|\/\*[^]*?\*\//g)].filter((m) => m[0][0] === '/' && !inside.some((n) => n.from < m.index && m.index < n.to)).map((m) => m[0]);
+  },
   edits(bytes) {
     const all = [...values(bytes)];
     // The first value of a kind, outside every path already taken, so no two edits are one below the other.

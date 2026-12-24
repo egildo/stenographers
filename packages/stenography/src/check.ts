@@ -17,7 +17,7 @@ export interface Host {
   read(bytes: Uint8Array): { paths: readonly string[]; at(path: string): EditData | undefined } | undefined;
   /** Writes that must succeed in a document; `at` names the path the value reads back at when the write moves it (default `path`). */
   edits(bytes: Uint8Array): readonly { path: string; value: EditData; at?: string }[];
-  /** The strings a document holds that no path reads (its comments, its definitions), each as often as it stands there. */
+  /** The strings a document holds that no path reads (its comments, its definitions), each as often as it stands there: those outside every value in `edits`, since a value written whole replaces what stood inside it. */
   rest?(bytes: Uint8Array): readonly string[];
   /** The member's meaning; default structural. */
   equal?(a: EditData, b: EditData): boolean;
