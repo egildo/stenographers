@@ -1,0 +1,30 @@
+{
+  "name": "@stenographers/json",
+  "version": "0.1.0",
+  "description": "Write an edited value of a JSON file back over its old bytes, and touch nothing else.",
+  "type": "module",
+  "exports": {
+    "./writer": "./src/writer.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "@stenographers/stenography": "0.4.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://codeberg.org/egildo/stenographers.git",
+    "directory": "packages/json"
+  },
+  "author": "Egildo Tagliareni",
+  "license": "MIT",
+  "homepage": "https://codeberg.org/egildo/stenographers",
+  "bugs": "https://codeberg.org/egildo/stenographers/issues"
+}

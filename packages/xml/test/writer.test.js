@@ -115,6 +115,42 @@ test('the value already there answers its old bytes, references and CDATA and co
   }
 });
 
+test('accents, wide characters and emoji before an edit, in its own tag too, count their bytes', () => {
+  const text = '<!-- è 問 😀 --><r é="è" 問="問" e="😀😀" v="old"><t>più 😀</t><u>old</u></r>';
+  assert.equal(ofText(text, ['/@v', 'new 😀'], ['/0', '問'], ['/1', 'new']), '<!-- è 問 😀 --><r é="è" 問="問" e="😀😀" v="new 😀"><t>問</t><u>new</u></r>');
+  assert.equal(ofText(`\ufeff${text}`, ['/1', 'new']), text.replace('<u>old', '<u>new'));
+});
+
+test('a write proves its place: bytes changed under an open document are refused, not spliced', () => {
+  const text = '<r a="one" b="two">\n  <x>one</x>\n  <y>tw</y>\n</r>', at = (k) => encoder.encode(`${' '.repeat(k)}${text}`.padEnd(80));
+  for (const p of ['/@a', '/@b', '/0', '/1']) {
+    for (const by of [-3, -2, -1, 1, 2, 3]) {
+      const bytes = at(3), doc = xmlWriter().open(bytes).document;
+      assert.equal(doc.write(p, 'new').ok, true);
+      bytes.set(at(3 + by));
+      assert.equal(doc.write(p, 'new').ok, false, `${p} moved by ${by}`);
+    }
+  }
+});
+
+test('SVG is this member with a claims for .svg: a path, a style and a label written, the rest kept', () => {
+  const w = xmlWriter({ claims: (location) => /\.svg$/i.test(location) });
+  assert.deepEqual(['a.svg', 'b.SVG', 'c.xml'].map(w.claims), [true, true, false]);
+  const svg = `<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10">
+  <defs><style type="text/css">.a > .b { fill: red }</style></defs>
+  <path d='M0 0
+    L10 10' style="stroke:#000"/><use xlink:href="#a"/><text x="1">più 😀</text>
+</svg>`, doc = w.open(encoder.encode(svg)).document;
+  const written = (p, v) => { const { start, end, bytes } = doc.write(p, v).edit, b = encoder.encode(svg); return decoder.decode(Buffer.concat([b.subarray(0, start), bytes, b.subarray(end)])); };
+  assert.equal(written('/1/@style', 'stroke:"red"'), svg.replace('stroke:#000', 'stroke:&quot;red&quot;'));
+  assert.equal(written('/1/@d', 'M1 1'), svg.replace(/M0 0\s+L10 10/, 'M1 1'));
+  assert.equal(written('/2/@xlink:href', '#b'), svg.replace('"#a"', '"#b"'));
+  assert.equal(written('/0/0', '.a > .b { fill: blue }'), svg.replace('red', 'blue'));
+  assert.equal(written('/3', 'meno'), svg.replace('più 😀', 'meno'));
+});
+
 test('the root as a leaf', () => {
   assert.equal(ofText('<a n="x">t</a>', ['', 'u<v']), '<a n="x">u&lt;v</a>');
   assert.equal(ofText('<a n="x">t</a>', ['/@n', 'y & "z"']), '<a n="x">t</a>'.replace('"x"', '"y &amp; &quot;z&quot;"'));
@@ -137,6 +173,9 @@ test('refusals', () => {
     '<a xmlns:p="u" xmlns:q="u" p:x="1" q:x="2"/>',
     // A DOCTYPE inside or after the root, twice, or with no name.
     '<a><!DOCTYPE b></a>', '<a/><!DOCTYPE b>', '<!DOCTYPE a><!DOCTYPE a><a/>', '<!DOCTYPE><a/>',
+    // A DOCTYPE whose tail is not SYSTEM or PUBLIC with its literals, each after white space.
+    '<!DOCTYPE a foo><a/>', '<!DOCTYPE a SYSTEM><a/>', '<!DOCTYPE a SYSTEM x><a/>', '<!DOCTYPE a SYSTEM"x"><a/>', '<!DOCTYPE a SYSTEM "x" "y"><a/>', '<!DOCTYPE a SYSTEM \'x"><a/>',
+    '<!DOCTYPE a PUBLIC "x"><a/>', '<!DOCTYPE a PUBLIC "x""y"><a/>', '<!DOCTYPE a PUBLIC "{" "y"><a/>', '<!DOCTYPE a public "x" "y"><a/>', '<!DOCTYPE a:b:c><a/>', '<!DOCTYPE a SYSTEM "x" []><a/>',
     // ]]> in text, -- in a comment, a PI with no target or the reserved one.
     '<a>x]]>y</a>', '<a><!-- a -- b --></a>', '<a><!-- a ---></a>', '<a><? x?></a>', '<a><?XML x?></a>',
     // A declaration out of order, with an unknown pseudo-attribute or a bad standalone.
@@ -166,6 +205,7 @@ test('refusals', () => {
 test('what XML allows still reads: a full declaration, a DOCTYPE before the root, xml: bound to its own URI', () => {
   for (const text of [
     '<?xml version="1.0" encoding="utf-8" standalone="no" ?><a/>', '<!-- c --><!DOCTYPE a SYSTEM "a.dtd"><?pi x?><a/><!-- c -->',
+    '<!DOCTYPE a ><a/>', '<!DOCTYPE\na\tSYSTEM  "a>b[\'c" ><a/>', '<!DOCTYPE a PUBLIC \'-//W3C//DTD X 1.0//EN\' ""><a/>', '<!DOCTYPE p:a PUBLIC "it\'s" \'"\'><a/>',
     '<a xmlns:xml="http://www.w3.org/XML/1998/namespace" xml:lang="it"/>', '<é·-.x _1="v" a-b.c="w"><!----><?x-y?></é·-.x>',
     '<a xmlns:p="u" xmlns:q="v" p:x="1" q:x="2" x="3"/>',
   ]) assert.equal(xmlWriter().open(encoder.encode(text)).ok, true, text);
@@ -181,6 +221,32 @@ test('a deep file opens and is written: nothing recurses', () => {
   const deep = encoder.encode(`${'<a>'.repeat(20000)}x${'</a>'.repeat(20000)}`);
   const doc = xmlWriter().open(deep).document;
   assert.equal(decoder.decode(doc.write('/0'.repeat(19999), 'y').edit.bytes), 'y');
+});
+
+test('a hostile file costs what it holds: declarations nested, wide, and nested around many elements', { timeout: 60_000 }, () => {
+  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
+  const within = (n, inner) => encoder.encode(many(n, (i) => `<a xmlns:p${i}="u">`) + inner + '</a>'.repeat(n));
+  const read = {
+    'nested to the limit, around many elements': within(256, '<b/>'.repeat(80_000)),
+    'nested to the limit, around many that declare': within(255, '<b xmlns:z="u"/>'.repeat(20_000)),
+    'wide, each child declaring': encoder.encode(`<r${many(10_000, (i) => ` xmlns:p${i}="u"`)}>${'<a xmlns:q="u"/>'.repeat(10_000)}</r>`),
+    'wide, each prefix asked for below the limit': encoder.encode(`<r${many(12_000, (i) => ` xmlns:q${i}="u"`)}>${decoder.decode(within(255, many(12_000, (i) => `<q${i}:b/>`)))}</r>`),
+  };
+  for (const [what, bytes] of Object.entries(read)) {
+    assert.ok(bytes.length > 300_000, `${what}: ${bytes.length} bytes`);
+    const started = performance.now();
+    assert.equal(xmlWriter().open(bytes).ok, true, what);
+    assert.ok(performance.now() - started < 5000, `${what}: ${performance.now() - started} ms`);
+  }
+  for (const n of [257, 12_000]) assert.match(xmlWriter().open(within(n, '')).reason, /declarations nested more than 256 deep/);
+});
+
+test('a scope answers by its own declarations, then those above, asked before or not', () => {
+  const r = root(encoder.encode('<r xmlns="d" xmlns:p="1"><a><b xmlns="" xmlns:p="2" xmlns:q="3"><c/></b></a><s/></r>')), [a, s] = r.children, b = a.children[0], c = b.children[0];
+  for (let k = 0; k < 2; k++) {
+    assert.deepEqual([r, a, s, b, c].map((e) => ['', 'p', 'q', 'xml', 'none'].map((p) => e.scope.get(p))), [r, a, s].map(() => ['d', '1', undefined, 'http://www.w3.org/XML/1998/namespace', undefined]).concat([b, c].map(() => ['', '2', '3', 'http://www.w3.org/XML/1998/namespace', undefined])));
+  }
+  assert.equal(root(encoder.encode('<a/>')).scope.get(''), undefined);
 });
 
 test('the bytes of a write are its own, even when the value is unchanged and the file is a Buffer', () => {

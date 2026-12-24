@@ -1,46 +1,40 @@
-// Provenance's CSV writer, by shape (nothing here imports Provenance). The file is a header row and data rows, RFC 4180: cells split by a delimiter, the comma unless the writer is given another, a cell quoted with `"` may hold the delimiter, a quote (doubled) or a line break, records end in CRLF, LF or CR. A path is a JSON Pointer: `/<row>` names a row by its key cell, the cell of the key column (CSVW's `primaryKey`, the first column unless the writer is given another), which must be unique in the file; `/<row>/<column>` names a cell by the row and the column's header. The key cell is the row's address and is changed by writing the row, whose value then reads back at the new path. A cell's value is a string; a row's is a Map from header to string. Style: a cell is quoted when its value needs it or when its old bytes were quoted; a new row is written in the header's order and takes the file's line ending, the first break in the file. Bytes are counted here and nowhere else.
+// The CSV stenographer: a header record and data records (RFC 4180), read and spelt as text. A row is named by its cell in the key column and a cell by its column's header, so nothing along a path is a position. An edit is written over the old text, and `byte` turns its offsets into the file's.
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true });
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // a byte order mark stays in the text, where it counts its own 3 bytes
 
 /**
- * The records of a CSV text, each its span (without its line terminator), its cells (each its raw span and its value) and `end`, the offset after its terminator. Throws on a quote left open or on bytes after a closing quote.
+ * The records of a CSV text, each its span (without its line ending), its cells (each its raw span and its value) and `end`, the offset after its line ending; and `eol`, the line ending of the header record. A byte order mark is no part of the first header. Throws on a quote left open or on text after a closing quote.
  * @returns {{ eol: string, records: { from: number, to: number, end: number, cells: { from: number, to: number, value: string }[] }[] }}
  */
 export function table(text, delimiter = ',') {
-  const eol = /\r\n|\n|\r/.exec(text)?.[0] ?? '\n';
   const ends = (ch) => ch === delimiter || ch === '\r' || ch === '\n';
   const records = [];
-  let i = 0;
-  while (true) {
+  let i = text.startsWith('\uFEFF') ? 1 : 0;
+  do {
     const from = i, cells = [];
-    while (true) {
-      const cellFrom = i;
-      let value = '';
+    for (;; i++) {
+      const start = i;
+      let value;
       if (text[i] === '"') {
-        i++;
-        while (true) {
-          if (i >= text.length) throw new SyntaxError(`a quote opened at ${cellFrom} is never closed`);
-          if (text[i] === '"') { if (text[i + 1] === '"') { value += '"'; i += 2; continue; } i++; break; }
-          value += text[i++];
-        }
+        let close = text.indexOf('"', i + 1);
+        while (close > 0 && text[close + 1] === '"') close = text.indexOf('"', close + 2);
+        if (close < 0) throw new SyntaxError(`a quote opened at ${start} is never closed`);
+        value = text.slice(start + 1, close).replaceAll('""', '"');
+        i = close + 1;
         if (i < text.length && !ends(text[i])) throw new SyntaxError(`bytes after the closing quote at ${i}`);
       } else {
-        let to = i;
-        while (to < text.length && !ends(text[to])) to++;
-        value = text.slice(i, to);
-        i = to;
+        while (i < text.length && !ends(text[i])) i++;
+        value = text.slice(start, i);
       }
-      cells.push({ from: cellFrom, to: i, value });
-      if (text[i] === delimiter) { i++; continue; }
-      break;
+      cells.push({ from: start, to: i, value });
+      if (text[i] !== delimiter) break;
     }
     const to = i;
-    if (text.startsWith('\r\n', i)) i += 2; else if (i < text.length) i += 1;
+    i += text.startsWith('\r\n', i) ? 2 : i < text.length ? 1 : 0;
     records.push({ from, to, end: i, cells });
-    if (i >= text.length) break;
-  }
-  return { eol, records };
+  } while (i < text.length);
+  return { eol: text.slice(records[0].to, records[0].end) || '\n', records };
 }
 
 const needsQuotes = (v, delimiter) => v.includes(delimiter) || /["\r\n]/.test(v) || /^\s|\s$/.test(v);
@@ -48,7 +42,7 @@ const needsQuotes = (v, delimiter) => v.includes(delimiter) || /["\r\n]/.test(v)
 export const format = (value, wasQuoted = false, delimiter = ',') => (wasQuoted || needsQuotes(value, delimiter) ? `"${value.replaceAll('"', '""')}"` : value);
 
 // Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its code.
-const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
+const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && [...v].every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
 const steps = (path) => {
   if (typeof path !== 'string') throw new TypeError(`a path is a string, not ${typeof path}`);
   if (path === '') return [];
@@ -66,12 +60,11 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
   return {
     claims,
     open(bytes) {
-      let text, parsed;
+      let text, eol, records;
       try { text = decoder.decode(bytes); } catch { return refuse('open-unreadable', 'the file is not UTF-8'); }
-      try { parsed = table(text, delimiter); } catch (e) { return refuse('open-unreadable', e.message); }
-      const { eol, records } = parsed;
+      try { ({ eol, records } = table(text, delimiter)); } catch (e) { return refuse('open-unreadable', e.message); }
       const [header, ...rows] = records;
-      if (text === '') return refuse('open-unreadable', 'the file has no header row');
+      if (header.from === text.length) return refuse('open-unreadable', 'the file has no header row');
       const columns = header.cells.map((c) => c.value);
       const twice = columns.find((c, i) => columns.indexOf(c) !== i);
       if (twice !== undefined) return refuse('column-duplicate', `the header names ${JSON.stringify(twice)} twice`);
@@ -79,10 +72,10 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
       const k = key === undefined ? 0 : columns.indexOf(key);
       if (k < 0) return refuse('column-absent', `no key column ${JSON.stringify(key)} in the header`);
       const byKey = new Map();
-      for (const r of rows) { const v = r.cells[k]?.value; byKey.set(v, [...(byKey.get(v) ?? []), r]); }
-      // ponytail: O(n) per offset; a prefix table if a register grows past a few thousand rows.
+      for (const r of rows) { const v = r.cells[k]?.value, same = byKey.get(v); if (same) same.push(r); else byKey.set(v, [r]); }
+      // ponytail: O(n) per offset, half a millisecond a write at 1 MB; a table of offsets if thousands of cells are ever written at once.
       const byte = (i) => encoder.encode(text.slice(0, i)).length;
-      const splice = (from, to, out) => ({ ok: true, edit: { start: byte(from), end: byte(to), bytes: encoder.encode(out) } });
+      const splice = (from, to, out) => (out.isWellFormed() ? { ok: true, edit: { start: byte(from), end: byte(to), bytes: encoder.encode(out) } } : refuse('edit-unrepresentable', 'the value holds a lone surrogate, which UTF-8 does not write'));
       // The row a key names, or the refusal.
       const row = (key) => {
         const found = byKey.get(key);
@@ -90,10 +83,6 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
         if (found.length > 1) return refuse('row-key-duplicate', `${found.length} rows have ${JSON.stringify(key)} as their key cell`);
         if (found[0].cells.length !== columns.length) return refuse('row-ragged', `the row ${JSON.stringify(key)} has ${found[0].cells.length} cells, the header ${columns.length}`);
         return found[0];
-      };
-      const column = (name) => {
-        const c = columns.indexOf(name);
-        return c < 0 ? refuse('edit-target-absent', `no column ${JSON.stringify(name)} in the header`) : c;
       };
       // A path's target: the root, a row, a cell, or the refusal.
       const find = (path) => {
@@ -104,11 +93,11 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
         const r = row(s[0]);
         if (r.ok === false) return r;
         if (s.length === 1) return { row: r };
-        const c = column(s[1]);
-        return c.ok === false ? c : { row: r, cell: r.cells[c] };
+        const cell = r.cells[columns.indexOf(s[1])];
+        return cell ? { row: r, cell } : refuse('edit-target-absent', `no column ${JSON.stringify(s[1])} in the header`);
       };
       const wasQuoted = (cell) => text[cell.from] === '"';
-      // A row's bytes for a Map value: a cell that keeps its value keeps its bytes.
+      // A row's bytes for a Map value: a cell that keeps its value keeps its bytes. A row's only cell, emptied, is quoted: many readers skip a blank line, and at the end of the file it is no line at all.
       const rowBytes = (value, old) => {
         const unknown = [...value.keys()].find((k) => !columns.includes(k));
         if (unknown !== undefined) return refuse('edit-unrepresentable', `no column ${JSON.stringify(unknown)} in the header`);
@@ -117,7 +106,7 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
         return columns.map((h, c) => {
           const v = value.get(h) ?? '';
           const cell = old?.cells[c];
-          return cell && v === cell.value ? text.slice(cell.from, cell.to) : format(v, cell && wasQuoted(cell), delimiter);
+          return cell && v === cell.value ? text.slice(cell.from, cell.to) : format(v, (cell && wasQuoted(cell)) || (v === '' && columns.length === 1), delimiter);
         }).join(delimiter);
       };
       const checkValue = (value) => { if (!isEditData(value)) throw new TypeError('a value is EditData: a scalar, an array or a Map, never a plain object'); };
@@ -127,7 +116,8 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
           locate(path) {
             const t = find(path);
             if (t.ok === false) return t;
-            const span = t.root ? { from: 0, to: text.length } : t.cell ?? t.row;
+            if (t.root) return { ok: true, start: 0, end: bytes.length };
+            const span = t.cell ?? t.row;
             return { ok: true, start: byte(span.from), end: byte(span.to) };
           },
           write(path, value) {
@@ -139,7 +129,10 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
               if (typeof value !== 'string') return refuse('edit-unrepresentable', 'a cell holds a string');
               // The key cell is the row's address: changing it alone would move every other cell of the row (the locality law). The row is written instead.
               if (t.cell === t.row.cells[k] && value !== t.cell.value) return refuse('row-key-fixed', 'the key cell is the row\'s address; write the row to rename it');
-              return splice(t.cell.from, t.cell.to, value === t.cell.value ? text.slice(t.cell.from, t.cell.to) : format(value, wasQuoted(t.cell), delimiter));
+              const { from, to } = t.cell, out = value === t.cell.value ? text.slice(from, to) : format(value, wasQuoted(t.cell), delimiter);
+              // The empty cells that end the file each take in the delimiter before them: a row added at the end is then after what is written in the last.
+              const at = t.row.to === text.length && from > t.row.from && !text.slice(from).replaceAll(delimiter, '') ? from - 1 : from;
+              return splice(at, to, text.slice(at, from) + out);
             }
             if (!(value instanceof Map)) return refuse('edit-unrepresentable', 'a row is a Map from header to string');
             // A row given without its key cell keeps its key.
@@ -159,8 +152,11 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
             if (value.has(columns[k]) && value.get(columns[k]) !== s[0]) return refuse('edit-read-back', `the row's key cell ${JSON.stringify(value.get(columns[k]))} is not its path ${JSON.stringify(s[0])}`);
             const out = rowBytes(new Map([[columns[k], s[0]], ...value]));
             if (out.ok === false) return out;
-            const last = records.at(-1);
-            return last.end > last.to ? splice(text.length, text.length, out + eol) : splice(text.length, text.length, eol + out);
+            const [before, last] = [records.at(-2), records.at(-1)];
+            if (last.end > last.to) return splice(text.length, text.length, out + eol);
+            // Removed, a last row leaves the line ending of a blank one before it (`remove`), and this row would bring another: it takes in the last row, so the two overlap.
+            const from = before && before.from === before.to ? last.from : text.length;
+            return splice(from, text.length, text.slice(from) + eol + out);
           },
           // An operation applied inside a row a caller has staged: a cell set in its Map. A row's cells are its header's, so none is added or removed; a column outside the header has no cell.
           amend(staged, operation) {
@@ -179,9 +175,12 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
             const t = find(path);
             if (t.ok === false) return t;
             if (!t.row || t.cell) return refuse('edit-unrepresentable', 'only a row is removed; a cell is emptied, a column stays');
-            if (t.row.end > t.row.to) return splice(t.row.from, t.row.end, '');
-            // The last row, with no line ending after it: it goes with the line ending before it.
-            return splice(records[records.indexOf(t.row) - 1].to, t.row.to, '');
+            const { from, to, end } = t.row, before = records.at(-2);
+            if (text[from - 1] === '\r' && text[end] === '\n') return refuse('edit-read-back', 'the carriage return before the row and the line feed after it would become one line ending');
+            // Rows removed one by one from between the two would do the same: the first takes in the next, so the two overlap.
+            if (text[from - 1] === '\r' && text.includes('\n', end)) { const next = records[records.indexOf(t.row) + 1]; return splice(from, next.end, text.slice(end, next.end)); }
+            // The row's line ending goes with it. A last row with none takes the one before it, unless the row before is blank and that is all it has.
+            return end > to || before.from === before.to ? splice(from, end, '') : splice(before.to, to, '');
           }
         }
       };

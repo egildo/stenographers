@@ -75,6 +75,6 @@ test('a block no stenographer writes changes lane inside the quote', () => {
   assert.equal(write('> a', (el) => { const d = document.createElement('div'); d.innerHTML = '<b>x</b>'; el.append('\n', d); }), '> a\n>\n> <div><b>x</b></div>');
 });
 
-test('a definition in the quote refuses', () => {
-  assert.equal(write('> [a]: /u\n>\n> b', (el) => { p(el).firstChild.data = 'c'; }), null);
+test('a definition in the quote stays while its blocks are written', () => {
+  assert.equal(write('> [a]: /u\n>\n> b', (el) => { p(el).firstChild.data = 'c'; }), '> [a]: /u\n>\n> c');
 });

@@ -29,6 +29,8 @@ const read = (bytes) => {
   try { at = values(bytes); } catch { return undefined; }
   return { paths: [...at.keys()], at: (p) => at.get(p)?.value };
 };
+/** What no path reads: comments, processing instructions, the declaration and the DOCTYPE. */
+const rest = (bytes) => new TextDecoder().decode(bytes).match(/<!--[^]*?-->|<\?[^]*?\?>|<!DOCTYPE[^>]*>/g) ?? [];
 
 function edits(bytes) {
   const all = [...values(bytes)];
@@ -50,7 +52,7 @@ function edits(bytes) {
   ].filter((e) => e.path !== undefined);
 }
 
-const host = (corpus) => ({ writer: xmlWriter(), features: [], corpus, read, edits });
+const host = (corpus) => ({ writer: xmlWriter(), features: [], corpus, read, edits, rest });
 run(host(['native.ids', 'awkward.ids'].map((f) => fs.readFileSync(path.join(dir, f)))), 'xml');
 
 // buildingSMART's IDS 1.0 test cases (CC BY-ND: read here, never copied in), and the hand-written examples beside them.

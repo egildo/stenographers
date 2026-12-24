@@ -1,56 +1,80 @@
-// Provenance's HTML writer, by shape (nothing here imports Provenance), at the grain of blocks (0km's proposals/studio.md, "The first proof starts from HTML"). A path is a JSON Pointer over the document's containers: the body is the empty path, and an element with an `id` whose own children are blocks is a container, its step the id, `~0` `~1` escaping `~` `/` as RFC 6901 does, nested under the container it sits in (`/measure/first-room`). A path addresses its container's run, the bytes between its start tag and its end tag. The value is the run's blocks, the container's child elements in order, each its HTML, the bytes it had at the base and whether it is unchanged: a block unchanged keeps its bytes, a block changed is written as its HTML, whole. What lies between blocks (white space, comments, `<script>`, `<style>`, `<template>`) is the gaps', not the value's, and stays. One gap element has a path of its own: a data block, a `<script>` with an `id` whose `type` ends in `json` (`application/ld+json`), named like a container under the one it sits in; its value is its text, written over the text between its tags, the tags and everything around them kept. Only `set`: a block inserted, deleted or moved is a new value for its container. Bytes are counted here and nowhere else.
-import { defaultTreeAdapter, parse, parseFragment, serializeOuter } from 'parse5';
+// The HTML stenographer, at the grain of blocks: a path names a container, its value is the container's blocks, and a block not edited keeps its bytes. What a container, a block and a gap are is in the README. The parser repairs a page as it reads, so its tree is not the file: `runOf` lists only what lies in the file as the tree says, and `write` reads the whole page back.
+import { defaultTreeAdapter, parse, parseFragment, serialize, serializeOuter } from 'parse5';
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true });
-// The elements that are a gap's bytes, not blocks: a reader that keeps the text holds none of them (the studio's frame seats a `<style>` itself).
+// A byte order mark stays in the text, where it counts its own three bytes.
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+// The elements that are a gap's bytes, not blocks: they draw nothing a reader edits.
 const GAPS = new Set(['script', 'style', 'template']);
 const isBlock = (n) => n.tagName && !GAPS.has(n.tagName);
 const ink = (n) => n.nodeName === '#text' && /\S/.test(n.value);
 // The elements whose content is running text (HTML's phrasing content, and the blocks that hold only it): nothing in them is a container, whatever its children.
 const TEXT = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'button', 'cite', 'code', 'data', 'del', 'dfn', 'em', 'i', 'img', 'input', 'ins', 'kbd', 'label', 'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var', 'wbr', 'svg', 'math', 'picture', 'select', 'textarea', 'output', 'meter', 'progress']);
 const inText = (el) => TEXT.has(el.tagName) || el.childNodes.some(ink);
-// HTML's data block: a script whose type is not a script's, here one that ends in `json`; its end tag must be written, so its text has a span.
-const isData = (el) => el.tagName === 'script' && el.sourceCodeLocation?.endTag && /json$/i.test(el.attrs.find((a) => a.name === 'type')?.value ?? '');
+const attribute = (el, name) => el.attrs.find((a) => a.name === name)?.value ?? '';
+// HTML's data block: a script whose type is not a script's, here one that ends in `json`.
+const isData = (el) => el.tagName === 'script' && /json$/i.test(attribute(el, 'type'));
+// How deep a page may nest. parse5 writes a tree by recursion, which overflows the stack some thousands deep; Chromium stops nesting at 512.
+const DEEPEST = 1000;
 
 /** A container's step: its id, escaped as RFC 6901 escapes a step. */
 export const step = (id) => id.replace(/~/g, '~0').replace(/\//g, '~1');
 
 /**
- * The containers of an HTML text, by path, in document order: the body, then every element with an `id` whose end tag is written and which is not running text nor inside it (a paragraph, a `<span>`, an element holding text of its own, and all they hold); and every data block with an `id`, whose run is its text and whose blocks are none (`tag` is `script`).
+ * The containers and data blocks of an HTML text, by path, in document order; a data block's `tag` is `script` and its blocks are none. A page nested past `DEEPEST` has none.
  * ponytail: a container whose end tag is implied (an `<li id>` closed by the next) is a block of its parent, and an id repeated under one parent names its first; widen when a document needs them.
- * @returns {Map<string, { from: number, to: number, tag: string, blocks: { from: number, to: number, node: object }[] }>} each run's span in the text and its blocks' spans
+ * @returns {Map<string, { from: number, to: number, tag: string, blocks: { from: number, to: number, node: object }[], node: object }>} each run's span in the text and its blocks' spans
  */
 export function outline(text) {
   const runs = new Map();
+  let end = 0; // where the last container listed ends
   const visit = (node, path) => {
-    for (const child of node.childNodes ?? []) {
-      if (!child.tagName) continue;
-      const id = child.attrs.find((a) => a.name === 'id')?.value;
-      const own = id != null && id !== '' && (container(child) || isData(child)) ? `${path}/${step(id)}` : null;
-      if (own != null && !runs.has(own)) add(own, child);
-      if (!GAPS.has(child.tagName) && !inText(child)) visit(child, own ?? path);
+    for (const el of node.childNodes) {
+      if (!el.tagName) continue;
+      const id = attribute(el, 'id'), run = id ? runOf(el, end) : null;
+      const own = run ? `${path}/${step(id)}` : path;
+      if (run && !runs.has(own)) runs.set(own, run);
+      if (!GAPS.has(el.tagName) && !inText(el)) visit(el, own);
+      if (run) end = run.to;
     }
   };
-  const container = (el) => el.sourceCodeLocation?.startTag && el.sourceCodeLocation.endTag && !inText(el);
-  const add = (path, el) => {
-    const { startTag, endTag } = el.sourceCodeLocation;
-    const blocks = el.childNodes.filter(isBlock).map((node) => ({ from: node.sourceCodeLocation.startOffset, to: node.sourceCodeLocation.endOffset, node }));
-    runs.set(path, { from: startTag.endOffset, to: endTag.startOffset, tag: el.tagName, blocks });
-  };
-  const body = parse(text, { sourceCodeLocationInfo: true }).childNodes.find((n) => n.tagName === 'html')?.childNodes.find((n) => n.tagName === 'body');
-  if (body && container(body)) add('', body);
+  // The mark is read as a space: parse5 takes it for text, which would begin the body.
+  const page = parse(text.replace(/^\uFEFF/, ' '), { sourceCodeLocationInfo: true });
+  let depth = 0;
+  for (let level = [page]; level.length; level = level.flatMap((n) => (n.content ?? n).childNodes ?? [])) if (++depth > DEEPEST) return runs;
+  const body = page.childNodes.find((n) => n.tagName === 'html')?.childNodes.find((n) => n.tagName === 'body');
+  const run = body && runOf(body);
+  if (run) runs.set('', run);
   if (body) visit(body, '');
   return runs;
 }
+
+// An element's run, or null where it is neither a container nor a data block. A container's blocks lie in order inside it. They do not where the parser made one (an implied <tbody> is nowhere in the text) or moved one (out of a table, or in from after </body>). A last block left open ends with its container, though the parser may close it later. An element that starts before `end`, where the container listed before it ends, holds one that was moved out of it, and a write to either would span the other.
+const runOf = (el, end = 0) => {
+  const { startTag, endTag } = el.sourceCodeLocation ?? {};
+  if (!startTag || !endTag || startTag.endOffset < end || (GAPS.has(el.tagName) ? !isData(el) : inText(el))) return null;
+  const from = startTag.endOffset, to = endTag.startOffset;
+  const blocks = el.childNodes.filter(isBlock).map((node) => ({ from: node.sourceCodeLocation?.startOffset, to: Math.min(node.sourceCodeLocation?.endOffset, to), node }));
+  return blocks.every((b, k) => b.from >= (blocks[k - 1]?.to ?? from) && b.to >= b.from) ? { from, to, tag: el.tagName, blocks, node: el } : null;
+};
 
 /** What a block means: its HTML as the parser reads it in its container, so two spellings of one element compare equal. */
 export const means = (node) => serializeOuter(node);
 /** The blocks an HTML string means inside a container of the given tag. */
 export const meaningsIn = (tag, html) => parseFragment(defaultTreeAdapter.createElement(tag, 'http://www.w3.org/1999/xhtml', []), html).childNodes.filter(isBlock).map(means);
 
+// What the page means around a run: its HTML with the run's element emptied.
+const around = ({ node }) => {
+  let page = node;
+  while (page.parentNode) page = page.parentNode;
+  return serialize(page, { treeAdapter: { ...defaultTreeAdapter, getChildNodes: (n) => (n === node ? [] : n.childNodes) } });
+};
+// What stands between a run's blocks: its comments, scripts, styles and templates.
+const between = ({ node }) => node.childNodes.filter((n) => !isBlock(n) && n.nodeName !== '#text').map(means);
+
 /**
- * A run's new bytes over its old. Each entry of the value is a block: its HTML, the bytes it had at the base (null for a block that had none) and whether it is that block unchanged. A block finds its old block by those bytes, in order; one whose bytes are not in this version of the run is written as new. A block unchanged keeps its bytes; any other is written as its HTML. The separator before a block is the old gap when it follows the block it followed, else the run's indent; a deleted block takes its bytes and the gap before it, unless that gap holds something of its own (a comment, a script), which stays.
+ * A run's new bytes over its old. Each entry of the value is a block: its HTML, the bytes it had at the base (null for a block that had none) and whether it is that block unchanged. It finds its old block by those bytes, the next one ahead that holds them or else one behind; an entry unchanged keeps them, and any other is written as its HTML.
+ * The gaps are written once each, in their order, whatever the blocks do: an entry whose old block lies ahead takes the gaps up to it, and one that is new, or whose old block lies behind, takes the run's indent.
  * @param {string} text the file's text
  * @param {{ from: number, to: number, blocks: { from: number, to: number }[] }} run the run in it, from `outline`
  * @param {[string, string | null, boolean][]} value
@@ -58,34 +82,35 @@ export const meaningsIn = (tag, html) => parseFragment(defaultTreeAdapter.create
  */
 export function writeRun(text, run, value) {
   const olds = run.blocks;
-  const bytes = olds.map((b) => text.slice(b.from, b.to));
-  // The bytes before old block k; gap(0) is the run's lead, gap(n) its tail.
-  const gap = (k) => text.slice(k === 0 ? run.from : olds[k - 1].to, k === olds.length ? run.to : olds[k].from);
-  // A held gap brings its own white space either side; where another gap follows it, its trailing white space gives way, so a deleted block leaves no blank line behind.
-  const join = (h, g) => (h && /^\s/.test(g) ? h.trimEnd() + g : h + g);
-  const held = (a, b) => { let kept = ''; for (let k = a; k < b; k++) if (/\S/.test(gap(k))) kept = join(kept, gap(k)); return kept; };
-  const indent = /\s*$/.exec(gap(olds.length > 1 ? 1 : 0))[0] || '\n';
-  const used = new Set();
+  // Where each old block's bytes stand, those taken left out.
+  const places = Map.groupBy(olds.keys(), (k) => text.slice(olds[k].from, olds[k].to));
+  // The gap before old block k; the last is the run's tail.
+  const gap = (k) => text.slice(k ? olds[k - 1].to : run.from, olds[k]?.from ?? run.to);
+  // The indent: the white space before the second block, or before the first where there is one alone. Two blocks side by side show that nothing goes between, which matters to one with no end tag: it would take a line break as its own.
+  const lead = gap(olds.length > 1 ? 1 : 0), indent = lead.slice(lead.trimEnd().length) || (olds.length > 1 ? '' : '\n');
   const kept = [];
-  let next = 0, prev = -1, out = '';
-  for (const [html, was, same] of value) {
-    let j = -1;
-    if (was != null) {
-      j = bytes.findIndex((b, k) => k >= next && !used.has(k) && b === was);
-      if (j < 0) j = bytes.findIndex((b, k) => !used.has(k) && b === was);
+  let written = 0, out = '';
+  // The gaps not yet written, up to the one before old block k. White space that ends one gives way to white space that begins the next, so a deleted block leaves no blank line behind.
+  const gapsTo = (k) => {
+    let held = '', space = '';
+    for (; written <= k; written++) {
+      const g = gap(written), ink = g.trimEnd();
+      held += (/^\s/.test(g) ? '' : space) + ink;
+      space = g.slice(ink.length);
     }
-    if (j >= 0) { used.add(j); next = j + 1; }
-    const sep = j > prev ? join(held(prev + 1, j), gap(j)) : indent;
-    kept.push(j >= 0 && same ? j : -1);
-    out += sep + (j >= 0 && same ? bytes[j] : html);
-    if (j > prev) prev = j;
+    return held + space;
+  };
+  for (const [html, was, same] of value) {
+    const at = places.get(was) ?? [];
+    const [j = -1] = at.splice(at.findIndex((k) => k >= written), 1); // none ahead: -1, the last of those behind
+    out += (j >= written ? gapsTo(j) : indent) + (j >= 0 && same ? was : html);
+    kept.push(same ? j : -1);
   }
-  // What follows the last block written: the gaps of the blocks deleted after it that hold something, then the run's tail.
-  return { text: out + join(held(prev + 1, olds.length), gap(olds.length)), kept };
+  return { text: out + gapsTo(olds.length), kept };
 }
 
-// Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its shared code.
-const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
+// Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its shared code. The spread sees an array's holes, which `every` skips.
+const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && [...v].every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
 const pointer = (path) => {
   if (typeof path !== 'string') throw new TypeError(`a path is a string, not ${typeof path}`);
   return path === '' || (path.startsWith('/') && !/~(?![01])/.test(path));
@@ -104,6 +129,7 @@ export function htmlWriter({ claims = (location) => /\.html?$/i.test(location) }
       try { text = decoder.decode(bytes); } catch { return refuse('open-unreadable', 'the file is not UTF-8'); }
       const runs = outline(text);
       const byte = (i) => encoder.encode(text.slice(0, i)).length;
+      const splice = (run, out) => ({ ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(out) } });
       const find = (path) => {
         if (!pointer(path)) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
         return runs.get(path) ?? refuse('edit-target-absent', `no container at ${JSON.stringify(path)}`);
@@ -117,24 +143,28 @@ export function htmlWriter({ claims = (location) => /\.html?$/i.test(location) }
           if (!isEditData(value)) throw new TypeError('a value is EditData: a scalar, an array or a Map, never a plain object');
           const run = find(path);
           if (run.ok === false) return run;
+          // Before the parser sees it: parse5 throws at some.
+          if ([value].flat(2).some((s) => typeof s === 'string' && !s.isWellFormed())) return refuse('edit-unrepresentable', 'the value holds a lone surrogate, which UTF-8 does not write');
           if (run.tag === 'script') {
             if (typeof value !== 'string') return refuse('edit-unrepresentable', 'the value of a data block is its text, a string');
-            // Read back: the block, parsed again in the new text, holds exactly the text given; `</script` inside it ends the element early.
-            const after = outline(text.slice(0, run.from) + value + text.slice(run.to)).get(path);
-            if (!after || after.tag !== 'script' || after.from !== run.from || after.to !== run.from + value.length) {
-              return refuse('edit-read-back', `the text given for ${JSON.stringify(path)} would end its <script> early; serialize "</" as "<\\/"`);
-            }
-            return { ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(value) } };
+            // Where a script ends depends on its own text alone, so the one tag is read back and not the page.
+            const [script] = parseFragment(`<script>${value}</script>`, { sourceCodeLocationInfo: true }).childNodes;
+            if (script.sourceCodeLocation.endTag?.startOffset === `<script>${value}`.length) return splice(run, value);
+            return refuse('edit-read-back', `the text given for ${JSON.stringify(path)} would end its <script> early or run past its end tag; serialize "</" as "<\\/" and "<!--" as "\\u003c!--"`);
           }
           if (!wellFormed(value)) return refuse('edit-unrepresentable', 'the value of a container is its blocks, each [html, its bytes at the base or null, unchanged]');
           const { text: out, kept } = writeRun(text, run, value);
-          // Read back: the container, parsed again in the new text, holds the blocks the value means. A block that kept its bytes means what they meant: unchanged is the caller's word, and the caller's HTML of it may be a reader's narrower one.
           const after = outline(text.slice(0, run.from) + out + text.slice(run.to)).get(path);
-          const wanted = value.flatMap(([html], i) => (kept[i] >= 0 ? [means(run.blocks[kept[i]].node)] : meaningsIn(run.tag, html)));
-          if (wanted.length !== value.length || !after || after.blocks.length !== wanted.length || after.blocks.some((b, i) => means(b.node) !== wanted[i])) {
-            return refuse('edit-read-back', `the blocks given for ${JSON.stringify(path)} do not read back as themselves in a <${run.tag}>`);
+          // Read back: as many blocks as entries, each meaning in its place what its entry means alone. One that kept its bytes means what they meant: unchanged is the caller's word, and the caller's HTML of it may be a reader's narrower one.
+          const wanted = (i) => (kept[i] >= 0 ? means(run.blocks[kept[i]].node) : meaningsIn(run.tag, value[i][0])[0]);
+          if (after?.blocks.length !== value.length || after.blocks.some((b, i) => means(b.node) !== wanted(i))) return refuse('edit-read-back', `the blocks given for ${JSON.stringify(path)} do not read back as themselves in a <${run.tag}>`);
+          // And nothing else changed: a block may close or leave open what stands outside the run, or swallow what stands between the blocks.
+          const still = between(after);
+          let k = 0;
+          if (after.to !== run.from + out.length || around(after) !== around(run) || !between(run).every((g) => (k = still.indexOf(g, k) + 1))) {
+            return refuse('edit-read-back', `the blocks given for ${JSON.stringify(path)} change what stands outside them; where that is meant, write the container above it`);
           }
-          return { ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(out) } };
+          return splice(run, out);
         }
       };
       return { ok: true, document: opened };

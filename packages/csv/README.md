@@ -1,8 +1,30 @@
 # @stenographers/csv
 
-Write an edited cell or row back into the CSV file it was read from, over its old bytes, and touch nothing else. A
-cell keeps its quotes, a row keeps the bytes of every cell it does not change, a new row takes the header's order
-and the file's line ending.
+**Write an edited cell or row of a CSV file back over its old bytes, and touch nothing else.**
+
+`doors.csv`, as a spreadsheet saved it:
+
+```csv
+Door,"Width, mm",Finish
+D01,900,"oak, oiled"
+D02,800,
+D03,"800",painted
+```
+
+The missing finish is filled in:
+
+```js
+document.write('/D02/Finish', 'larch, "raw"');
+```
+
+```csv
+Door,"Width, mm",Finish
+D01,900,"oak, oiled"
+D02,800,"larch, ""raw"""
+D03,"800",painted
+```
+
+One cell changed. It is quoted because its text needs quotes, and `"800"` on the next line keeps the pair it never needed, since nobody edited it.
 
 ## Install
 
@@ -10,64 +32,94 @@ and the file's line ending.
 npm install @stenographers/csv
 ```
 
-## What it is made of
+Node 22 or later. The module imports nothing, so a browser loads it as it is.
 
-One entry, `@stenographers/csv/writer`:
+## Quick start
 
-- `csvWriter({ claims, delimiter, key })`: Provenance's CSV writer, by shape (`claims`, `open` giving `locate`,
-  `write`, and all four features: `add`, `remove`, `amend` and `shifted`). `delimiter` is the one character cells
-  are split by, the comma unless given: `;` for a file Excel wrote in a locale whose decimal mark is the comma, `\t`
-  for a tab-separated file. `key` is the header of the column that names a row, the first column unless given.
-  Neither is a style option: they are the file's dialect, which the caller reads from its CSVW metadata
-  (`dialect.delimiter`, `tableSchema.primaryKey`) and the writer cannot know.
-- `table(text, delimiter)`: the file's records, each its span, its cells' spans and values, the reading the writer
-  itself uses, so a caller pairs its values with the same bytes.
-- `format(value, wasQuoted, delimiter)`: a cell's bytes for a value.
+```js
+import { readFileSync, writeFileSync } from 'node:fs';
+import { csvWriter } from '@stenographers/csv/writer';
 
-**The file.** RFC 4180: a header row, then data rows; cells split by the delimiter; a cell in `"` may hold the
-delimiter, a quote (doubled) or a line break; records end in CRLF, LF or CR, and the last may end in none. UTF-8.
+const file = readFileSync('doors.csv');
+const opened = csvWriter().open(file);
+if (!opened.ok) throw new Error(opened.reason);
+const { document } = opened;
 
-**Paths.** A JSON Pointer. `/<row>` names a row by its key cell, the cell of the key column, which must be unique in
-the file; `/<row>/<column>` names a cell by the row and the column's header, each step escaped as RFC 6901 escapes a
-step. In viale-merello's registers the first cell is the IFC GlobalId, so `/3aEeOVJlH4avKjv6IRUfbk/Layers` is one
-cell. In BelType's bill the weekday comes first and repeats, so its metadata names `data` the key and the cell `f1`
-of 1 August is `/01~108~12026/f1`. Rows are not named by index: an insert would rename every row after it. The root
-`""` is the whole file, located but not written.
+const answer = document.write('/D02/Finish', 'larch, "raw"');
+if (!answer.ok) throw new Error(answer.reason);
 
-**Values.** A cell is a string. A row is a `Map` from header to string: a column left out is written empty, except
-the key column, which is the row's address and stays unless the Map names a new one. `write` sets a cell or a row;
-`add` at `/<row>` appends a row at the end, in the header's order (the key cell is the path, or the Map's key cell
-when they agree); `remove` at `/<row>` takes the row and its line ending. A column is not added, removed or
-written whole: that is a later version, when a register grows a field.
+const { start, end, bytes } = answer.edit;
+writeFileSync('doors.csv', Buffer.concat([file.subarray(0, start), bytes, file.subarray(end)]));
+```
 
-**Amend and shifted.** `amend` applies an operation inside a row a caller has staged: a `set` at one of its cells
-answers the row's Map with that cell changed; an `add` or `remove` of a cell, a column the header lacks, or a value
-that is not a string is refused inside; a path not below the staged row is not inside. `shifted` answers false:
-rows are named by their first cell and columns by their header, so nothing along a path is a position that a later
-version could move.
+An answer is either an edit, the bytes to put in place of `start` to `end` of the file as opened, or a refusal:
 
-**Style.** A cell is quoted when its value holds the delimiter, a quote, a line break or an outer space, or when its
-old bytes were quoted; otherwise bare. The line ending is the file's first break. Nothing else in the file is touched.
+```js
+console.log(document.write('/D09/Finish', 'larch'));
+```
 
-**Refusals.** The shared codes, and three of its own: `row-key-duplicate` for a path to a row whose key cell
-another row has too, or a write that would make one; `row-ragged` for a path to a row with more or fewer cells than
-the header; `row-key-fixed` for a write to a row's key cell alone, which would move every other cell of the row
-(write the row to rename it, and read it back at the new path). A header that names a column twice is refused at
-`open` as `column-duplicate`, and one without the key column as `column-absent`; a quote left open, bytes after a
-closing quote, an empty file and bytes that are not UTF-8 are `open-unreadable`.
+```output
+{
+  ok: false,
+  code: 'edit-target-absent',
+  reason: 'no row whose key cell is "D09"'
+}
+```
+
+This shape, the paths (JSON Pointers, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) and the shared refusal codes are those of every stenographer. [`@stenographers/stenography`](https://codeberg.org/egildo/stenographers/src/branch/main/packages/stenography) explains them once.
+
+## The file's dialect
+
+The first row is the header. Rows are named by one column, the *key column*, whose cells must differ from row to row. Two options say what the file cannot say for itself, and the writer guesses neither:
+
+| Option | Says | Default |
+| --- | --- | --- |
+| `delimiter` | the one character between cells: `;` where Excel's locale writes decimals with a comma, `\t` in a TSV | `,` |
+| `key` | the header of the key column | the first column |
+| `claims` | which file names the writer answers for | `.csv` |
+
+A TSV file is `csvWriter({ delimiter: '\t', claims: (location) => /\.tsv$/i.test(location) })`. With the wrong delimiter the whole file reads as one column.
+
+## Paths and values
+
+| Path | Names | Value |
+| --- | --- | --- |
+| `/D02/Finish` | the cell under `Finish` in the row whose key cell is `D02` | a string |
+| `/D02` | the row | a `Map` from header to string |
+| `""` | the file: it can be located, not written | |
+
+- **`write` at a cell** quotes the text where it holds the delimiter, a quote, a line break or a space at either end, and wherever the old cell was quoted.
+- **`write` at a row** keeps the bytes of every cell whose value stays. A column the `Map` leaves out is emptied, except the key. A new key renames the row, which then has a new path.
+- **`add` at a row** puts it at the end of the file, in the header's order and with the header's line ending.
+- **`remove` at a row** takes its line ending with it.
+- **`amend`** sets a cell in a row that is staged and not yet saved. **`shifted`** always answers `false`: no path here holds a position.
+
+## What it refuses
+
+Beside the shared codes:
+
+| Code | When |
+| --- | --- |
+| `column-duplicate` | at `open`: the header names a column twice |
+| `column-absent` | at `open`: the header lacks the `key` column |
+| `row-key-duplicate` | the path names several rows, or the write would give two rows one key |
+| `row-ragged` | the row has more or fewer cells than the header |
+| `row-key-fixed` | a write to the key cell alone: write the row to rename it |
+
+A row that is refused does not close the rest of the file to edits. A file that is not UTF-8, has no header or leaves a quote open does not open at all.
 
 ## What it does not do
 
-No sniffing: the delimiter and the key column are the caller's to name, and a wrong delimiter reads the file as one
-column. One key column, not a list of them as CSVW's `primaryKey` allows: a composite key waits for a caller that
-needs it. No column added, removed or renamed. No header written. No row inserted at a place: a row
-added goes at the end. It holds no file: it answers a splice over the bytes it was given, and writing it is the
-caller's.
+It adds, removes and renames no column, and never writes the header. It puts no row at a chosen place. The key is one column, never several together.
 
-## Proved by
+## The reading underneath
 
-`npm test`: the seven laws of `@stenographers/stenography` over viale-merello's `model/floors/types.csv`, a small
-file with CRLF line ends, a quoted cell holding a comma, a quote and a line break, an empty cell and a quoted cell
-that needs no quotes, and a bare file with no line ending after its last row; the same seven laws over a
-semicolon-separated file and over BelType's bill, keyed by its date column; and `test/writer.test.js`, each edit
-in exact bytes.
+`table(text, delimiter)` gives the records the writer itself works from, each cell with its span and value, so that a program can pair its own model with the same characters. `format(value, wasQuoted, delimiter)` spells one cell.
+
+## Status
+
+Passes all seven laws of the stenographers' suite, over files with CRLF, a byte order mark, semicolons and tabs. Before 1.0 a minor version may break something: the [changelog](https://codeberg.org/egildo/stenographers/src/branch/main/packages/csv/CHANGELOG.md) lists breaks first.
+
+## License
+
+[MIT](LICENSE)

@@ -54,7 +54,8 @@ test('reals as IfcOpenShell 0.8.5 spells them', () => {
     [1e17, '1.E+17'], [1.5e17, '1.5E+17'], [1e22, '1.E+22'], [1e100, '1.E+100'],
     [999999999999999.9, '999999999999999.88'],
     [5e-324, '4.9406564584124654E-324'], [1.7976931348623157e308, '1.7976931348623157E+308'],
-    [1125899906842624.25, '1125899906842624.2'], // a tie: C rounds it to even, toPrecision rounds it up
+    [1125899906842624.25, '1125899906842624.2'], [1125899906842624.75, '1125899906842624.8'], // ties: C rounds to the even digit, JavaScript up
+    [-562949953421312.125, '-562949953421312.12'], [2 ** -25, '2.9802322387695312E-08'], [3 * 2 ** -25, '8.9406967163085938E-08'],
     [0.017453292519943295, '0.017453292519943295'],
   ];
   for (const [x, written] of table) assert.equal(real(x), written);
@@ -121,9 +122,22 @@ test('a file from another author keeps every byte but the value written', () => 
   assert.equal(after('awkward.ifc', ['/#10/2/IFCINTEGER', 3n]), text); // +3 holds 3
 });
 
+test('what was read goes back as the bytes it was, whatever they were', () => {
+  // Literal UTF-8, bytes that are no UTF-8, and the whole of 0x80 to 0xFF; in a string, in a list's member and in a comment inside it.
+  const high = Uint8Array.from({ length: 128 }, (_, i) => 128 + i);
+  for (const mark of [encoder.encode('caffè “è” 😀'), Uint8Array.of(0x63, 0x61, 0x66, 0xe9), high]) {
+    const doc = (last) => Buffer.concat([`DATA;#1=A('`, mark, `',(('`, mark, `'/*`, mark, `*/),'${last}'));ENDSEC;`].map((x) => Buffer.from(x)));
+    const bytes = doc('b'), { document } = stepWriter().open(bytes), [text, list] = instances(bytes)[0].attributes;
+    const put = (path, value) => { const r = document.write(path, value); assert.ok(r.ok, r.reason); return commit(bytes, [r.edit]); };
+    assert.deepEqual(put('/#1/0', text.value), bytes);
+    assert.deepEqual(put('/#1/1', list.value), bytes);
+    assert.deepEqual(put('/#1/1', [list.value[0], 'c']), doc('c')); // the member kept keeps its bytes, its comment's too
+  }
+});
+
 test('the reading: instances with their spans, kinds and values', () => {
   const all = instances(bytesOf('awkward.ifc'));
-  assert.deepEqual(all.map((i) => i.number), [1, 2, 3, 4, 5, 6, 7, 8, 10]);
+  assert.deepEqual(all.map((i) => i.number), [1, 2, 3, 4, 5, 6, 7, 8, 10, 11]);
   const wall = all[3];
   assert.equal(wall.keyword, 'IFCWALL');
   assert.deepEqual(wall.attributes.map((a) => a.kind), ['string', 'unset', 'string', 'string', 'unset', 'reference', 'unset', 'string', 'enumeration']);
@@ -134,7 +148,9 @@ test('the reading: instances with their spans, kinds and values', () => {
   assert.equal(all[4].attributes, undefined);
   assert.deepEqual(all[5].attributes.map((a) => a.value), [2n, 2n, 3n, true, false, 'RGB', null, null, undefined]); // a list of binaries has no value
   assert.deepEqual(all[0].attributes[0].value, [1, 0.1, -2.5]);
-  const text = textOf('awkward.ifc');
+  assert.equal(all[0].attributes, all[0].attributes); // read when first asked for, and kept
+  assert.deepEqual(all[9].attributes[2].value, [new Map([['IFCLABEL', 'più']]), new Map([['IFCLABEL', 'tè']])]); // UTF-8 as it is, which other tools write
+  const text = new TextDecoder('latin1').decode(bytesOf('awkward.ifc')); // a character a byte
   for (const i of all) { assert.equal(text[i.from], '#'); assert.equal(text[i.to - 1], ';'); }
   const native = instances(bytesOf('native.ifc'));
   assert.equal(native.length, 30);
@@ -171,6 +187,17 @@ test('what open refuses', () => {
   assert.equal(open('DATA;\n#1=A(1);\nENDSEC;\nDATA;\n#2=B(2);\nENDSEC;\n').code, 'open-unreadable');
   assert.equal(open('DATA;\n#1=A(1);\n').code, 'open-unreadable'); // cut short
   assert.equal(open('DATA;\nENDSEC;\n').ok, true);
+  // Nested past any use, by lists or by typed values, it is refused, and never a stack overflow, here or at a later call.
+  for (const [a, z] of [['(', ')'], ['X(', ')']]) for (const n of [500, 5000, 100000]) {
+    const text = `DATA;\n#1=A(${a.repeat(n)}1${z.repeat(n)});\nENDSEC;\n`;
+    assert.match(open(text).reason, /^a value nested over 500 deep, at byte \d+$/);
+    assert.throws(() => instances(encoder.encode(text)), SyntaxError);
+  }
+  const lists = (n) => '('.repeat(n) + '1.' + ')'.repeat(n), nested = (n) => (n ? [nested(n - 1)] : 1), deep = `DATA;\n#1=A(${lists(499)},$);\nENDSEC;\n`;
+  assert.equal(ofText(deep, ['/#1/0', nested(499)]), deep);
+  assert.equal(ofText(deep, ['/#1/1', nested(499)]), deep.replace('$', lists(499)));
+  assert.equal(ofText(deep, ['/#1/1', nested(500)]).code, 'edit-read-back');
+  assert.equal(ofText(deep, [`/#1/0${'/0'.repeat(499)}`, [1]]).code, 'edit-read-back'); // counted from where it would stand
   assert.ok(stepWriter().claims('model/merello82.IFC') && stepWriter().claims('a.stp') && stepWriter().claims('a.step') && stepWriter().claims('a.p21') && !stepWriter().claims('a.ifcx'));
 });
 
@@ -234,6 +261,7 @@ test('an instance is removed from # to ; with its line ending', () => {
   assert.equal(after('awkward.ifc', ['remove', '/#4']), awkward.replace("#4=IFCWALL('0dvG5wTAbTIfnsSIIejNpf',$,\r\n  'Muro; con ) dentro' /* its name */,\r\n  'caff\\X\\E8 e t\\S\\h',$,#1,$,'W-01',.SOLIDWALL.);\r\n", '')); // over three lines, a ; inside a string
   assert.equal(after('awkward.ifc', ['remove', '/#5']), awkward.replace('#5=(IFCLENGTHMEASURE(1.)IFCPOSITIVELENGTHMEASURE(1.));\r\n', '')); // a complex instance, whole
   assert.equal(after('awkward.ifc', ['remove', '/#3']), awkward.replace(' #3=IFCDIRECTION((1.,0.,0.));', ' ')); // not on a line of its own: the line stays
+  assert.equal(ofText('DATA;/*a*/#1=A();/*b*/#2=B();ENDSEC;', ['remove', '/#1'], ['remove', '/#2']), 'DATA;/*a*//*b*/ENDSEC;'); // nothing left to part what stays
   // The member does not look for who names it: the reference may be removed by an edit staged beside this one.
   assert.equal(after('native.ifc', ['remove', '/#1']), native.replace('#1=IFCCARTESIANPOINT((0.,0.,0.));\n', ''));
   // A remove and an add beside it do not meet: the removed line ends where the next instance starts.
@@ -256,6 +284,7 @@ test('what add and remove refuse', () => {
   for (const v of ['IFCX', [], new Map([['IFCX', 1]]), new Map([['ifcx', []]]), new Map([['#', []]]), new Map([['IFCX', []], ['IFCY', []]])]) assert.equal(addCode('awkward.ifc', '/#9', v), 'edit-unrepresentable');
   assert.equal(addCode('awkward.ifc', '/#9', new Map([['IFCX', [Infinity]]])), 'edit-unrepresentable');
   assert.equal(addCode('awkward.ifc', '/#9', new Map([['IFCX', [ref(0)]]])), 'edit-unrepresentable');
+  assert.equal(addCode('awkward.ifc', '/#9007199254740993', instance), 'edit-read-back'); // no double holds it: it would read as another number
   assert.equal(removeCode('awkward.ifc', '/#9'), 'edit-target-absent');
   assert.equal(removeCode('awkward.ifc', ''), 'edit-unrepresentable');
   assert.equal(removeCode('awkward.ifc', '/#3/0'), 'edit-unrepresentable'); // a list is written whole, an attribute written $
@@ -264,6 +293,8 @@ test('what add and remove refuse', () => {
   assert.equal(removeCode('awkward.ifc', 'no-slash'), 'path-malformed');
   const doc = stepWriter().open(bytesOf('awkward.ifc')).document;
   assert.throws(() => doc.add('/#9', { IFCX: [] }), TypeError);
+  assert.throws(() => doc.add('/#9', new Map([['IFCX', [, 1]]])), TypeError); // a hole is no value
+  assert.throws(() => doc.write('/#3/0', [1, , 0]), TypeError); // nor is it the value that stands there
   assert.throws(() => doc.add(9, instance), TypeError);
   assert.throws(() => doc.remove(9), TypeError);
 });

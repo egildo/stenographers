@@ -1,0 +1,82 @@
+{
+  "$description": "The studio's look over insufferable's: a workbench around a page, so the page gets the room. Dense rows and controls, whitespace around groups instead of lines, and no border that does not separate anything: a field is a quiet fill, a collapsible is its summary. Every dimension is a step of insufferable's own ladder.",
+  "ins": {
+    "font": {
+      "size": {
+        "xs": { "$value": "{ins.quanta.lu.11}" },
+        "sm": { "$value": "{ins.quanta.lu.11}" },
+        "md": { "$value": "{ins.quanta.fi.13}" },
+        "icon": { "$value": { "value": 1, "unit": "rem" } }
+      }
+    },
+    "space": {
+      "1": { "$value": "{ins.quanta.fi.3}" },
+      "2": { "$value": "{ins.quanta.fi.5}" },
+      "3": { "$value": "{ins.quanta.fi.8}" },
+      "4": { "$value": "{ins.quanta.fi.13}" },
+      "5": { "$value": "{ins.quanta.fi.21}" }
+    },
+    "radius": {
+      "1": { "$value": "{ins.quanta.lu.4}" },
+      "2": { "$value": "{ins.quanta.fi.5}" }
+    },
+    "size": {
+      "control": { "$value": "{ins.quanta.lu.29}" },
+      "dock": { "$value": "{ins.quanta.fi.34}" }
+    },
+    "shell": {
+      "gap": { "$value": "{ins.space.0}" },
+      "padding": { "$value": "{ins.space.0}" }
+    },
+    "pane": {
+      "borderRadius": { "$value": "{ins.space.0}" },
+      "padding": { "$value": "{ins.space.4}" },
+      "gap": { "$value": "{ins.space.4}" }
+    },
+    "dock": {
+      "borderRadius": { "$value": "{ins.space.0}" },
+      "padding": { "$value": "{ins.space.2}" }
+    },
+    "tree": {
+      "row": {
+        "paddingInline": { "$value": "{ins.space.1}" }
+      }
+    },
+    "field": {
+      "backgroundColor": { "$value": "{ins.color.fill}" },
+      "borderColor": { "$value": "{ins.color.clear}" },
+      "disabled": {
+        "borderColor": { "$value": "{ins.color.clear}" }
+      }
+    },
+    "disclosure": {
+      "borderColor": { "$value": "{ins.color.clear}" },
+      "paddingInline": { "$value": "{ins.space.0}" },
+      "open": {
+        "paddingBlockEnd": { "$value": "{ins.space.4}" }
+      },
+      "summary": {
+        "paddingBlock": { "$value": "{ins.space.3}" }
+      }
+    },
+    "properties": {
+      "rowGap": { "$value": "{ins.space.3}" },
+      "columnGap": { "$value": "{ins.space.3}" }
+    },
+    "button": {
+      "backgroundColor": { "$value": "{ins.color.fill}" },
+      "borderColor": { "$value": "{ins.color.clear}" },
+      "hover": {
+        "backgroundColor": { "$value": "{ins.color.line}" },
+        "borderColor": { "$value": "{ins.color.clear}" }
+      },
+      "active": {
+        "borderColor": { "$value": "{ins.color.clear}" }
+      },
+      "disabled": {
+        "backgroundColor": { "$value": "{ins.color.fill}" },
+        "borderColor": { "$value": "{ins.color.clear}" }
+      }
+    }
+  }
+}

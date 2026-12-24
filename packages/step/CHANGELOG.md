@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 — 2026-12-24
+
+- **Breaking: an instance's `attributes` are read when first asked for**, by a getter. A spread, `JSON.stringify` and `structuredClone` leave them out.
+- **Breaking: a value nested more than 500 deep is refused**, at `open` and by `instances`. One some thousands deep overflowed the stack.
+- **Breaking: an array with a hole throws a `TypeError`.** Over a list as long, it passed for the value already there.
+- **Breaking: Node 22 or later.**
+- **What was read goes back as the bytes it was**, letters beyond ASCII and comments inside a list included.
+- **`add` at a number no double holds is `edit-read-back`.** It was read back as another number.
+- **Opening is faster and holds less memory**, and `remove` no longer reads the file again.
+
 ## 0.2.0 — 2026-12-01
 
 - **Breaking, in reading: a reference is a `Map` of one entry.** `#13` reads as `"#"` to the number 13, where 0.1.0

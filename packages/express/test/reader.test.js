@@ -102,6 +102,7 @@ test('supertypes, isKindOf and subtypes, in any case', () => {
   assert.deepEqual(subtypes(awkward, 'thing', { all: true }), ['Plant', 'Climber', 'Bed', 'RaisedBed']);
   assert.deepEqual(subtypes(awkward, 'Climber'), []);
   assert.equal(subtypes(awkward, 'Metre'), undefined);
+  assert.equal(subtypes(awkward, 'Metre', { all: true }), undefined);
 });
 
 test('resolve: through defined types to an enumeration, a select, flat or not, a simple type, an aggregate or an entity', () => {

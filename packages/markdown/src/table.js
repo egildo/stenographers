@@ -1,7 +1,7 @@
-// The table (the studio's notes/markdown-round-3-orchestration.md, round 3b): a GFM table over its old bytes, which ./write.js's `block` asks for a `table` over a table. The header row and the divider row are kept, as is the column count and every alignment (a change of either refuses, for the lane change). The body rows pair with the old by meaning from both ends inward, as a list's items do (the middle in order when the counts match); a paired row keeps the bytes of every cell that did not change and writes the cells that did over their old width (the author's padding is kept where the new content fits, otherwise the cell is `one space, content, one space` and the row is left ragged), an inserted row copies the row beside it (its pipes, its padding), a deleted row goes with its line. A cell holding a block or a line break refuses. The result is read back as a whole and must mean the element. Whitespace between the table's elements is ignored everywhere, as an editor's serializer need not write what mdast-util-to-hast does.
-import { isBlock, span, start, end, sliceOf, inline, fresh } from './write.js';
-import { parseMarkdown } from './parse.js';
+// The table: a GFM table over its old bytes. The header row and the divider row are kept, as is the column count and every alignment (a change of either refuses). Each body row is written over the old one it stands for (./flow.js's `partners`): a cell that did not change keeps its bytes, one that did is written in its old width, the author's padding kept where the new content fits, with one space each side where it does not and the row left ragged. A new row copies the pipes and the padding of the row beside it; a deleted row goes with its line. A cell holding a block or a line break refuses. The result is read back as a whole and must mean the element, whitespace between the table's elements aside.
+import { isBlock, span, start, end, sliceOf, inline, fresh, readBack } from './write.js';
 import { domOf, bare } from './html.js';
+import { partners } from './flow.js';
 
 const rowsOf = (table) => [...table.querySelectorAll('tr')];
 const cellsOf = (tr) => [...tr.children];
@@ -31,12 +31,12 @@ function fit(old, content, open) {
 function cellBytes(td, old, ctx) {
   if ([...td.querySelectorAll('*')].some((e) => isBlock(e) || e.localName === 'br')) return null;
   const nodes = [...td.childNodes];
-  const out = old?.children.length ? inline(nodes, old.children, ctx) : nodes.map(fresh).join('');
+  const out = old?.children.length ? inline(nodes, old.children, ctx) : nodes.map((c) => fresh(c, ctx)).join('');
   return /\n/.test(out) ? null : out.replace(/(\\*)\|/g, (m, b) => (b.length % 2 ? m : `${b}\\|`));
 }
 
 /**
- * A table's bytes over its old slice, or null (the lane change).
+ * A table's bytes over its old slice, or null, for its parent to write.
  * @param {Element} el the table as the HTML it means
  * @param {object} md the table's mdast
  * @param {object} ctx the stenographers' context (./write.js)
@@ -54,22 +54,18 @@ export function table(el, md, ctx) {
   for (const tr of rows) {
     for (const [i, c] of cellsOf(tr).entries()) if (i >= cols || (c.getAttribute('align') ?? null) !== (md.align[i] ?? null)) return null;
   }
-  const n = rows.length - 1, m = old.length - 1;
-  const same = (a, b) => !ctx.force && bare(rows[a]).isEqualNode(bare(oldRows[b]));
-  let h = 1;
-  while (h <= n && h <= m && same(h, h)) h++;
-  let t = 0;
-  while (t < n - h + 1 && t < m - h + 1 && same(n - t, m - t)) t++;
-  // Each new row with its old partner or null; the header's is the old header. A middle that does not pair has none, and its old rows are out.
-  const pairs = rows.map((tr, i) => [tr, i < h ? old[i] : i > n - t ? old[m - n + i] : n === m ? old[i] : null]);
+  // Each new row with the old one it stands for, or null; the header's is the header.
+  const body = partners(rows.slice(1), oldRows.slice(1).map((r) => (ctx.force ? null : r)));
+  const pairs = rows.map((tr, i) => [tr, i ? old[body[i - 1].j + 1 || -1] ?? null : old[0], i > 0 && body[i - 1].same]);
   const divider = old.length > 1 ? span(ctx, end(old[0]), start(old[1])) : `${span(ctx, end(old[0]), end(md))}\n`;
   const gaps = old.slice(2).map((k, i) => span(ctx, end(old[i + 1]), start(k)));
   const defaultGap = `\n${/\n( *)/.exec(divider)?.[1] ?? ''}`;
   const written = [];
-  for (const [i, [tr, k]] of pairs.entries()) {
+  for (const [i, [tr, k, same]] of pairs.entries()) {
     const cells = cellsOf(tr);
     let bytes;
-    if (k) {
+    if (same) bytes = sliceOf(ctx, k);
+    else if (k) {
       // A row longer than the columns has cells to-hast leaves out; they keep their bytes.
       const oldCells = cellsOf(oldRows[old.indexOf(k)]);
       if (cells.length !== oldCells.length) return null;
@@ -78,7 +74,7 @@ export function table(el, md, ctx) {
       for (const [j, { lead, seg, trail }] of cut.entries()) {
         const c = cells[j];
         let s = seg;
-        if (c && (ctx.force || !bare(c).isEqualNode(bare(oldCells[j])))) {
+        if (c && (ctx.force || !c.isEqualNode(oldCells[j]))) {
           const content = cellBytes(c, k.children[j], ctx);
           if (content == null) return null;
           s = fit(seg, content, j === cut.length - 1 && !trail);
@@ -111,7 +107,7 @@ export function table(el, md, ctx) {
   }
   if (old.length > 1) out += span(ctx, end(old.at(-1)), end(md));
   // Read back as a whole.
-  const back = parseMarkdown(ctx.defs ? `${out}\n\n${ctx.defs}` : out, ctx.markdown).children[0];
-  const dom = back?.type === 'table' && end(back) === out.length && domOf(back).find((d) => d.nodeType === 1);
+  const { md: back, dom: read } = readBack(out, ctx);
+  const dom = back?.type === 'table' && end(back) === out.length && read;
   return dom && bare(dom).isEqualNode(now) ? out : null;
 }

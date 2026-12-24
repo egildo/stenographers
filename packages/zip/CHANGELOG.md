@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-24
+
+- **Breaking: `zipWriter` is gone.** A zip repeats every entry's size, checksum and place at its end, so any two edits of one overlap. `archive`, `content` and `pack` stay in `./writer`.
+- **Breaking: Node 22 or later.**
+- **`pack` copies what nobody edited.** With `{ from }`, an entry `archive` gave and that has no `bytes` goes in as it stands, its time, attributes and comment with it. Its checksum is carried, not checked.
+- **`pack` reads its zip with `archive` before giving it**, and rejects with a `SyntaxError` where stored bytes at the end would read as a second end record.
+- **`content` gives bytes of its own out of a `Buffer` too.** Of a stored entry it gave a view of the zip.
+- **CRC-32 is faster.**
+
 ## 0.2.0 — 2026-12-10
 
 - **`pack` writes a new zip.** A plain function beside the reading: `pack(entries, { limit })`, entries

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 — 2026-12-24
+
+- **Breaking: an array with a hole throws a `TypeError`.** It was refused.
+- **Breaking: Node 22 or later.**
+- **A bigint as a name is `edit-unrepresentable`.** It threw.
+- **A schema with a byte order mark is read**, and the mark counted. It was refused.
+- **An answer given again is faster.**
+
 ## 0.1.0 — 2026-12-08
 
 - **First version: the schema as data, and a name over its old bytes.** `schema` reads one EXPRESS schema (ISO

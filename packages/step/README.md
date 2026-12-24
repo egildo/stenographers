@@ -1,14 +1,44 @@
 # @stenographers/step
 
-Write one edited value back into the STEP file it was read from, over its old bytes, or add or remove one instance
-whole, and touch nothing else. STEP here is ISO 10303-21, the clear-text encoding an IFC file is written in. A
-value is spelled, and a new instance placed, as IfcOpenShell writes them, so a file IfcOpenShell wrote is written
-again by it, after an edit made here, with no byte changed. FreeCAD and
-ifcmerge call a file kept this way *Native IFC*.
+**Write an edited value of a STEP file, such as an IFC model, back over its old bytes, and touch nothing else.**
 
-The member knows the format and nothing of IFC: no schema, no attribute names, no property sets. Going from a wall
-to the value of one of its properties is the caller's work, on its own model; the writer is given the address the
-walk ends at.
+`house.ifc`, a building model cut down to two properties of a door:
+
+```step
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-11-09T14:53:39',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#19=IFCPROPERTYSINGLEVALUE('Head',$,IFCREAL(2100.),$); /* to the lintel */
+#21=IFCPROPERTYSINGLEVALUE('Finish',$,IFCLABEL('oak'),$);
+ENDSEC;
+END-ISO-10303-21;
+```
+
+The head of the door goes up by five centimetres:
+
+```js
+document.write('/#19/2/IFCREAL', 2150);
+```
+
+```step
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-11-09T14:53:39',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#19=IFCPROPERTYSINGLEVALUE('Head',$,IFCREAL(2150.),$); /* to the lintel */
+#21=IFCPROPERTYSINGLEVALUE('Finish',$,IFCLABEL('oak'),$);
+ENDSEC;
+END-ISO-10303-21;
+```
+
+`2150` became `2150.`, since the value it replaces is a real. Numbers and text are spelled as [IfcOpenShell](https://ifcopenshell.org) spells them, so when that library next saves a file it wrote, this edit is the only difference.
 
 ## Install
 
@@ -16,140 +46,108 @@ walk ends at.
 npm install @stenographers/step
 ```
 
-## What it is made of
+Node 22 or later. The module imports nothing, so a browser loads it as it is.
 
-One entry, `@stenographers/step/writer`:
+## Quick start
 
-- `stepWriter({ claims })`: Provenance's STEP writer, by shape (`claims`, `open` giving `locate` and `write`, and
-  the features `add` and `remove`). `claims` answers for `.ifc`, `.stp`, `.step` and `.p21` unless given.
-- `instances(bytes)`: the file's instances, each with its number, keyword, span and attributes, and each value with
-  its kind, span, source and value: the reading the writer itself uses, so a caller pairs its model with the same
-  bytes and needs no second parser.
-- `real(x)` and `string(s)`: the two spellings.
+```js
+import { readFileSync, writeFileSync } from 'node:fs';
+import { stepWriter } from '@stenographers/step/writer';
 
-**The file.** `ISO-10303-21;`, a `HEADER;` section, one `DATA;` section, `END-ISO-10303-21;`. An instance is
-`#12=KEYWORD(attribute, …);`. Between any two tokens there may be spaces, line breaks and `/* comments */`, and an
-instance may run over several lines: all of it is read and none of it is touched. The bytes are read one character
-each, so a span is a byte span.
+const file = readFileSync('house.ifc');
+const opened = stepWriter().open(file);
+if (!opened.ok) throw new Error(opened.reason);
+const { document } = opened;
 
-**Paths.** A JSON Pointer. Every instance is a root, and a path never leaves its instance.
+const answer = document.write('/#19/2/IFCREAL', 2150);
+if (!answer.ok) throw new Error(answer.reason);
+
+const { start, end, bytes } = answer.edit;
+writeFileSync('house.ifc', Buffer.concat([file.subarray(0, start), bytes, file.subarray(end)]));
+```
+
+An answer is either an edit, the bytes to put in place of `start` to `end` of the file as opened, or a refusal:
+
+```js
+console.log(document.write('/#20/0', 'Sill'));
+```
+
+```output
+{ ok: false, code: 'edit-target-absent', reason: 'no instance "#20"' }
+```
+
+This shape, the paths (JSON Pointers, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) and the shared refusal codes are those of every stenographer. [`@stenographers/stenography`](https://codeberg.org/egildo/stenographers/src/branch/main/packages/stenography) explains them once.
+
+## The file and its paths
+
+STEP here is the clear text of ISO 10303-21. The file's `DATA` section is a list of *instances*, each a number, a keyword and its attributes: `#19=IFCPROPERTYSINGLEVALUE(…);`. The writer answers for `.ifc`, `.stp`, `.step` and `.p21` unless `claims` says otherwise.
 
 | Path | Names |
 | --- | --- |
-| `""` | the file; located, not written |
-| `/#19` | the instance numbered 19, from `#` to `;`; located, added and removed, not written |
-| `/#19/0` | its first attribute; positions count from 0, as IfcOpenShell's `entity[0]` does |
+| `/#19/0` | the first attribute of instance 19, counted from 0 |
 | `/#15/0/1` | the second member of a list |
-| `/#19/2/IFCREAL` | the value inside a typed value: the step is the type's keyword |
+| `/#19/2/IFCREAL` | the value inside a typed value, by the type's keyword |
+| `/#19` | the instance: it can be located, added and removed, not written |
+| `""` | the file: it can only be located |
 
-A reference (`#13`) is a leaf: a path does not go through it, so one value has one path; it is itself a value,
-read and written like any other. A number is a good name
-while a session lasts and a poor one across a run of the tool that owns the model, which may make an instance again
-under a new number; naming an instance by a key of its own (IFC's GlobalId) is the next version.
+A path never follows a reference into another instance. The numbers are good for one session: a tool that makes the model again may give the same door another number.
 
-**Values.**
+## Values
 
-| In the file | Read as | Written from |
+| In the file | As a value | Note |
 | --- | --- | --- |
-| `$` | `null` | `null` |
-| `.T.` `.F.` | `true`, `false` | a boolean |
-| `2150.` | a number | a number or a bigint over a real; a number where there is no old number |
-| `12` | a bigint | a bigint or a whole number over an integer; a bigint where there is no old number |
-| `'text'` | a string | a string, except over an enumeration |
-| `.NOTDEFINED.` | the string `NOTDEFINED` | over an enumeration, a string that is a valid name |
-| `(0.,1.5)` | an array | an array, each member by these rules |
-| `IFCREAL(2150.)` | a `Map` of one entry, `IFCREAL` to `2150` | a `Map` of one entry whose key is a keyword |
-| `#13` | a `Map` of one entry, `"#"` to `13` | a `Map` of one entry, `"#"` to a whole number from 1, a number or a bigint |
-| `*`, `"0F"` | no value | never |
+| `$` | `null` | |
+| `.T.` and `.F.` | `true` and `false` | |
+| `2150.` | `2150`, a number | |
+| `12` | `12n`, a bigint | |
+| `'oak'` | `'oak'` | |
+| `.NOTDEFINED.` | `'NOTDEFINED'` | only over another enumeration |
+| `(0.,1.5)` | `[0, 1.5]` | written whole |
+| `IFCREAL(2150.)` | `new Map([['IFCREAL', 2150]])` | sets the type too |
+| `#13` | `new Map([['#', 13]])` | |
+| `*` and `"0F"` | none | no value writes a derived attribute or a binary, and a `*` cannot be written over |
 
-The old token decides where the value's own type cannot. JavaScript has one string for STEP's string and its
-enumeration, and a caller may hold a whole number as a number or as a bigint. So a number or a bigint written over
-a real is a real, and over an integer an integer; a string written over an enumeration is an enumeration, or is
-refused when it is not a name. Where no old token helps, the value's type decides.
+The old value settles what JavaScript cannot tell apart. Over a real, a number and a bigint are both written as a real, and over an integer both as an integer. Over an enumeration, a string is its name. Where there is no old value to go by, a number is a real, a bigint an integer and a string a string.
 
-Writing `2160` at `/#19/2/IFCREAL` keeps the type; writing a `Map` at `/#19/2` sets it, also over `$`.
+A value that already says the same keeps its spelling: `1.0` from another tool stays `1.0`.
 
-A reference is written wherever a value is: over a reference, over `$` or any other value, as a member of a list
-written whole, inside a new instance. `"#"` is not a keyword, so the `Map` that is a reference is never taken for a
-typed value. The member does not check that the instance named is in the file: it may be added by an edit staged
-beside this one, which the member does not see. Keeping references whole is the caller's work.
+## Adding and removing an instance
 
-Writing the value a token already holds, by meaning, answers its own bytes: a real another tool spelled `1.0`
-stays `1.0`. The same inside a list written whole: a member that keeps its value keeps its bytes.
+```js
+const glazed = new Map([['IFCPROPERTYSINGLEVALUE', ['Glazed', null, new Map([['IFCBOOLEAN', true]]), null]]]);
+const { edit } = document.add('/#20', glazed);
+console.log(new TextDecoder().decode(edit.bytes));
+```
 
-**Adding and removing an instance.** `add` at `/#19` takes a `Map` of one entry, the keyword to the list of the
-instance's attributes, each by the rules a value has where no old token decides: a number is a real, a bigint an
-integer, a string a string, a boolean `.T.` or `.F.`, `null` is `$`, an array a list, a keyword `Map` a typed value,
-a `"#"` `Map` a reference. It writes `#19=KEYWORD(…);` and the file's line ending (its first break) where
-IfcOpenShell writes number 19: before the first instance numbered higher, or before the `ENDSEC` that closes
-`DATA;` when none is. IfcOpenShell writes its instances in number order whatever order they were made or read in,
-and gives a new one the highest number plus one. In a file whose instances are not in number order, the same rule
-goes by reading order: before the first instance, as read, numbered higher. IfcOpenShell sorts such a file at its
-next save anyway.
+```output
+#20=IFCPROPERTYSINGLEVALUE('Glazed',$,IFCBOOLEAN(.T.),$);
+```
 
-`remove` at `/#19` takes the instance from `#` to `;`, with the line ending after it when the instance has a line of
-its own; a complex instance is removed whole like any other. It does not look for the references that name the
-instance: they may be written over, or their instances removed, by edits staged beside this one. Keeping references
-whole is again the caller's work, the only one who sees every staged edit.
+A new instance goes where IfcOpenShell would write it, before the first with a higher number, and otherwise at the end of the section. Several can be asked of one file as opened, since the spans of different instances never overlap. Where two go to the same place, put the lower number first. `remove('/#20')` takes the instance and, if it has a line of its own, the line.
 
-Each `add` and `remove` is worked out on the bytes as opened. Two instances added at one spot are two splices at
-the same offset, and land in the order they are applied: Provenance applies them in the order they were staged, so
-a caller stages new instances in number order. A member of a list is added or removed by writing the list whole.
+**The writer checks no reference.** It cannot see the other edits that wait beside this one, so a reference to an instance that is not there, and an instance that nothing names any more, are the program's to avoid.
 
-**Spelling.** IfcOpenShell's, checked against IfcOpenShell 0.8.5 and against every real and string of a model it
-wrote (51,519 reals, 11,735 strings).
+## What it refuses
 
-- A real is C's `%.17g`, the fraction's trailing zeros dropped and the point kept: `2100.`, `0.5`,
-  `4.3499999999999996`. The exponent form comes when the decimal exponent is below -4 or at least 17: `1.5E-05`,
-  `1.E+17`. Negative zero is `-0.`. The digits are computed exactly, so a tie is rounded to even as C rounds it
-  (`1125899906842624.25` is `…624.2`), where JavaScript's `toPrecision` rounds it up.
-- An integer is its digits. IfcOpenShell holds 32 bits; this is said, not enforced.
-- A string is in `'`. Printable ASCII is written as it is, a `'` doubled and a `\` doubled. Every other character
-  goes in a run, `\X2\` and four hexadecimal digits each, closed by `\X0\`; a run that holds a character beyond
-  U+FFFF is `\X4\` with eight digits each. `più` is `'pi\X2\00F9\X0\'`. Reading also takes `\X\hh` and `\S\c`.
-- A list is `(a,b,c)`, with no space; a typed value `KEYWORD(v)`; an enumeration `.NAME.`.
+Beside the shared codes it has `instance-complex`, for a path into an instance that has several keywords (`#1=(A(…)B(…));`). Such an instance can only be located and removed. A NaN, an infinity and a fraction over an integer are `edit-unrepresentable`.
 
-A file from another author keeps every byte but the value written, its spaces and comments included, because the
-splice is the value's token alone. The value itself is spelled IfcOpenShell's way.
-
-**Refusals.** The shared codes, and one of its own: `instance-complex` for a path into a complex instance
-(`#1=(A(…)B(…));`), whether to write, add or remove there. A path below a scalar, to a position past the end, or to
-an instance that is not there is `edit-target-absent`. An infinity, a NaN, a fraction over an integer, a string that
-is no name over an enumeration, a reference whose number is not a whole number from 1, a write over a derived
-attribute (`*`), and a write to the file or to a whole instance are `edit-unrepresentable`. Every write is read
-again with the member's own reader before it is answered, and is `edit-read-back` when it would not read as the
-value given (a bigint no double holds, written over a real).
-
-`add` is `edit-target-exists` at an instance, a value or the file already there; `path-malformed` at a first step
-that is not `#` and a whole number from 1 with no leading zero; `edit-target-absent` below an instance that is not
-there; `edit-parent-scalar` below a scalar or a reference; and `edit-unrepresentable` for a value that is not a
-keyword `Map` over an array, for an attribute the format cannot hold, and anywhere below an instance, since a list
-is written whole and an instance's attributes are its own. `remove` is `edit-target-absent` at an instance that is
-not there and `edit-unrepresentable` at the file or anywhere below an instance: a list's member goes by writing the
-list whole, an attribute by writing `$`. Both are read again and are `edit-read-back` when the result would not
-read as asked. At `open`, `open-unreadable`: no `DATA;` section, a second one, a
-string or a comment left open, a number that names two instances, a file cut short.
+A file does not open when it has no `DATA` section or more than one, when one number names two instances, when values nest more than 500 deep, or when a string, a comment or the file itself is cut short.
 
 ## What it does not do
 
-- **Name an instance by a key.** Paths are rooted at a number. The key (IFC's GlobalId) and `shifted`, for an edit
-  that stays staged while the model's own tool runs, are the next version.
-- **Keep the model whole.** It adds and removes instances and writes references, and checks none of them against
-  the others: a reference to an instance that is not there, an instance no one names any more, an attribute missing
-  for its entity, are all the caller's to avoid. The schema, which IfcOpenShell knows, is not known here.
-- **Add or remove a member at a place in a list.** The list is written whole.
-- **Add an attribute to an instance**, or remove one. An attribute is written; `$` empties it.
-- **Write an enumeration where there was none**, or a binary anywhere. A string over `$` is a string, and so is a
-  string in a new instance. A derived attribute (`*`) cannot be written in a new instance either.
-- **Add a complex instance** (`#1=(A(…)B(…));`). One is removed whole.
-- **Amend an edit staged inside a new instance.** `amend` is not declared.
-- **Address the header**, or read the author's own way of spelling reals from the file.
-- **Know IFC.** `IFCREAL(12)` is written if a caller asks for a bigint inside an `IFCREAL` over `$`.
+- It knows no IFC: which attribute is a door's height, or how many attributes a door has, is the schema's to say. [`@stenographers/express`](https://codeberg.org/egildo/stenographers/src/branch/main/packages/express) reads the schema.
+- It adds no attribute to an instance and no member to a list, except by writing the list whole. That drops any comment between the members.
+- It does not write the header.
+- It checks no range. IfcOpenShell holds an integer in 32 bits, and a larger one is written as asked.
 
-## Conformance
+## The reading underneath
 
-It declares `add` and `remove`, and passes all seven laws of
-[`@stenographers/stenography`](../stenography/spec.md) 0.3.0 over two fixtures, with no law known to fail:
-`native.ifc`, 30 instances written by IfcOpenShell 0.8.5 holding every kind of value, and `awkward.ifc`, written by
-hand with what other tools write and Part 21 allows. The suite's edits are writes: it checks that `add` and
-`remove` are there, and this package's own tests check what they do.
+`instances(bytes)` gives every instance with its number, keyword, span and attributes, and every attribute with its kind, span, source and value, so that a program can find the path it needs. `attributes` is worked out when first asked for, and a copy made with spread or `JSON.stringify` lacks it. `real(x)` and `string(s)` give the two spellings: `4.35` is `4.3499999999999996`, and `più` is `'pi\X2\00F9\X0\'`.
+
+## Status
+
+Passes all seven laws of the stenographers' suite, over a file IfcOpenShell 0.8.5 wrote and one written by hand with what other tools do. Before 1.0 a minor version may break something: the [changelog](https://codeberg.org/egildo/stenographers/src/branch/main/packages/step/CHANGELOG.md) lists breaks first.
+
+## License
+
+[MIT](LICENSE)

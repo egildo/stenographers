@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/express",
-  "version": "0.1.0",
-  "description": "Read an EXPRESS schema (ISO 10303-11, the language of buildingSMART's IFC .exp files) into plain data, and answer what every caller asks of it: an entity's attributes in STEP physical-file order, its supertypes and subtypes, what a type finally is. Write one name, an attribute's or an enumeration item's, back over its old bytes. A writer for Provenance, by shape.",
+  "version": "0.2.0",
+  "description": "Read an EXPRESS schema, such as IFC's, into plain data, and write an edited name back over its old bytes.",
   "type": "module",
   "exports": {
     "./writer": "./src/writer.js"
@@ -11,12 +11,13 @@
     "README.md",
     "LICENSE"
   ],
+  "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@stenographers/stenography": "0.3.0",
-    "@stenographers/step": "0.2.0"
+    "@stenographers/stenography": "0.4.0",
+    "@stenographers/step": "0.3.0"
   },
   "repository": {
     "type": "git",

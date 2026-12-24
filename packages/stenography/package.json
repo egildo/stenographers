@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/stenography",
-  "version": "0.3.0",
-  "description": "The stenographer contract: its specification, its types, and the conformance suite every member runs.",
+  "version": "0.4.0",
+  "description": "Specify, type and test a stenographer: a writer that puts an edited value back over its old bytes and touches nothing else.",
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },

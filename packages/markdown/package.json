@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/markdown",
-  "version": "0.4.0",
-  "description": "Write an edited document back into the Markdown it was read from, keeping the author's bytes: a stenographer per node writes over the node's old slice in the author's style, every node that still means what it meant keeps its bytes, and only typed text is escaped. With a Markdown writer for Provenance, by shape.",
+  "version": "0.5.0",
+  "description": "Write the edited blocks of a Markdown file back over their old bytes, in the author's style, and touch nothing else.",
   "type": "module",
   "exports": {
     "./parse": "./src/parse.js",
@@ -15,6 +15,7 @@
     "README.md",
     "LICENSE"
   ],
+  "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test test/*.test.js"
   },
@@ -36,11 +37,12 @@
     "micromark-extension-gfm-strikethrough": "2.1.0",
     "micromark-extension-gfm-table": "2.1.1",
     "micromark-extension-gfm-task-list-item": "2.1.0",
-    "micromark-extension-math": "3.1.0"
+    "micromark-extension-math": "3.1.0",
+    "micromark-util-decode-string": "2.0.1"
   },
   "devDependencies": {
     "happy-dom": "20.14.6",
-    "@stenographers/stenography": "0.3.0"
+    "@stenographers/stenography": "0.4.0"
   },
   "repository": {
     "type": "git",

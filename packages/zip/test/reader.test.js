@@ -37,9 +37,12 @@ test('the entries, in the central directory order, with their spans: local heade
 });
 
 test('an entry\'s bytes are its own: changing them changes not the zip', async () => {
-  const x = archive(sample).entries[1], before = Buffer.from(sample), got = await content(sample, x);
-  got.fill(0);
-  assert.deepEqual(Buffer.from(sample), before);
+  // Stored, where the data is the zip's own; and out of a Buffer, whose `slice` is a view.
+  for (const bytes of [new Uint8Array(sample), Buffer.from(sample)]) {
+    const got = await content(bytes, archive(bytes).entries[1]);
+    got.fill(0);
+    assert.deepEqual(new Uint8Array(bytes), sample);
+  }
 });
 
 test('an empty archive; data prepended to the zip counted in every offset; a comment that holds the end record\'s signature, or a second end record', async () => {

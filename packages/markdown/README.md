@@ -1,6 +1,49 @@
 # @stenographers/markdown
 
-Write an edited document back into the Markdown it was read from, keeping the author's bytes. A *stenographer* is the writer of one kind of node with the old transcript in hand: it writes the node over its old slice in the author's style (the bullet character, the emphasis character, the indent, the fence), every node that still means what it meant keeps its bytes, and only typed text is escaped, for what its position could misread. It is not a serializer: `mdast-util-to-markdown` rewrites a document in its own style (measured on BelType's manual: 14.3 percent of the lines changed with the defaults), and a stenographer rewrites nothing it was not asked to.
+**Write the edited blocks of a Markdown file back over their old bytes, in the author's style, and touch nothing else.**
+
+`room.md`, whose author underlines headings, writes emphasis with `_` and lists with `*`:
+
+```markdown
+Reading room
+============
+
+Open _Monday to Friday_, 9 to 18.
+
+* Ring __twice__ on Saturday.
+* The [garden][g] closes at dusk.
+
+[g]: https://example.org/garden
+
+## Lending ##
+
+Three books, four weeks.
+```
+
+An editor, which holds the page as HTML, gives the first section back with a new day and a new item:
+
+```js
+opened.document.write('/Reading room', blocks);
+```
+
+```markdown
+Reading room
+============
+
+Open _Monday to Saturday_, 9 to 18.
+
+* Ring __twice__ on Saturday.
+* The [garden][g] closes at dusk.
+* Dogs are __welcome__.
+
+[g]: https://example.org/garden
+
+## Lending ##
+
+Three books, four weeks.
+```
+
+A serialiser would have written the whole file again in one style of its own. Here the new item takes the list's `*` and its `__`, and the link keeps its label.
 
 ## Install
 
@@ -8,24 +51,125 @@ Write an edited document back into the Markdown it was read from, keeping the au
 npm install @stenographers/markdown
 ```
 
-## What it is made of
+Node 22 or later, or a browser through a bundler. Writing needs a DOM, the page's own or, in Node, one such as [happy-dom](https://github.com/capricorn86/happy-dom): `npm install happy-dom`. Reading needs none.
 
-Five entries (`exports`, no index):
+## Quick start
 
-- `@stenographers/markdown/parse`: the plain parse, `parseMarkdown(text, markdown)`, `markdown` the venue's options in core's shape (`{ gfm: { autolinks, tables }, mark, supersub, figure, directives }`, `directives` the config's `directives:` bindings over core's built-ins, their `tag`, `className` and `defaultTitle`): mdast-util-from-markdown with BelType's four syntax extensions (frontmatter, math, directive, GFM's parts in the order BelType registers them) and nothing else, the only parse whose positions are exact.
-- `@stenographers/markdown/html`: what Markdown means in HTML, mdast-util-to-hast's translation written as markup and parsed by the browser (`hastOf`, `htmlOf`, `domOf`), and `means(node, mdast)`, the test that lets an unchanged node keep its bytes (a footnote reference's number, the document's count, is left out of it).
-- `@stenographers/markdown/write`: `writeNode(element, { text, column, defs, markdown })`, a node's new bytes over its old slice, for paragraph, heading, list (items inserted with their neighbour's marker, deleted with their gap, the list turned tight or loose, a task's box ticked), list item, figure, table (a cell rewritten alone, its padding kept where it fits; rows added from a neighbour's layout and deleted), blockquote (its `> ` prefixes taken off and put back), directive container (read as core renders it, its tag, class and title paragraph; its fences kept, its label, content and title written, the title inside its attribute's quotes, any other attribute changed, added or removed alone), fenced code and inline content (text, em, strong, del, code, link and reference link, break, image, footnote reference, text directive, and BelType's `==mark==`, `=k=mark==`, `~sub~` and `^sup^`); `writeFresh(element)` for a block with no old bytes; `escape`. A node is read as the HTML element it means, never by a type name. A stenographer that cannot write its node answers null and its parent writes it; the last step is the lane change, the node written as raw HTML. A paragraph's or a heading's bytes are read back before they are given.
-- `@stenographers/markdown/flow`: `writeFlow(blocks, old, file)`, a flow of blocks over its old bytes: the parent owns the gaps (the old gap before a block that follows the one it followed, a blank line otherwise; a deleted block's gap kept when it holds a definition or a comment; two lists that would read as one kept apart by an empty comment).
-- `@stenographers/markdown/writer`: Provenance's Markdown writer, by shape (`markdownWriter({ markdown })`: `claims`, `open` giving `locate`, `write`, `shifted`), with `outline` and `writeRun`. A path is a JSON Pointer over the heading outline addressing a section's own run (its heading line and the blocks after it, up to the next heading of any rank); the value is the run's blocks, each `[html, bytes at the base, unchanged, prior bytes, whether they stand]`; only `set`. Bytes are counted here and nowhere else.
+```js
+import { readFileSync, writeFileSync } from 'node:fs';
+import { Window } from 'happy-dom';
+import { hastOf, htmlOf } from '@stenographers/markdown/html';
+import { parseMarkdown } from '@stenographers/markdown/parse';
+import { markdownWriter, outline } from '@stenographers/markdown/writer';
+
+globalThis.document = new Window().document;
+
+const file = readFileSync('room.md');
+const opened = markdownWriter().open(file);
+if (!opened.ok) throw new Error(opened.reason);
+
+const text = file.toString();
+const section = outline(parseMarkdown(text), text).runs.get('/Reading room');
+const blocks = section.blocks.map((node) => {
+  const { start, end } = node.position;
+  return [htmlOf(hastOf(node)), text.slice(start.offset, end.offset), true];
+});
+const edit = (i, from, to) => { blocks[i] = [blocks[i][0].replace(from, to), blocks[i][1], false]; };
+edit(1, 'Friday', 'Saturday');
+edit(2, '</ul>', '<li>Dogs are <strong>welcome</strong>.</li></ul>');
+
+const answer = opened.document.write('/Reading room', blocks);
+if (!answer.ok) throw new Error(answer.reason);
+
+const { start, end, bytes } = answer.edit;
+writeFileSync('room.md', Buffer.concat([file.subarray(0, start), bytes, file.subarray(end)]));
+```
+
+An answer is either an edit, the bytes to put in place of `start` to `end` of the file as opened, or a refusal:
+
+```js
+console.log(opened.document.write('/Lending', []));
+```
+
+```output
+{
+  ok: false,
+  code: 'edit-target-absent',
+  reason: 'no section at "/Lending"'
+}
+```
+
+This shape, the paths (JSON Pointers, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) and the shared refusal codes are those of every stenographer. [`@stenographers/stenography`](https://codeberg.org/egildo/stenographers/src/branch/main/packages/stenography) explains them once.
+
+## Paths
+
+A path names a section by its headings, nested by rank. It covers the heading and what follows, up to the next heading of any rank, so no two sections share a byte.
+
+| Path | Names |
+| --- | --- |
+| `""` | what stands before the first heading, any frontmatter left out |
+| `/Reading room/Lending` | the section `Lending` inside `Reading room` |
+| `/Hours@2` | the second heading `Hours` under one parent |
+| `/Note@2@1` | a heading whose own text is `Note@2`: one that ends in `@` and digits always gets its number |
+
+`shifted` says whether a later document has more or fewer headings of one name along the path, so that `/Hours@2` may be another section.
+
+## The value of a section
+
+It is the list of its blocks in the order they should have, its heading first. Each is an array: the block's HTML, exactly one element; the bytes it had when the program read it, `null` for a new block; and whether it is unchanged. A block left out is deleted, and an empty list deletes the section.
+
+An editor that writes one section again and again may add two entries: the bytes the block had after the last write, and whether those stand as they are.
+
+- **Inside an edited block**, every word, link, item, row or cell that still means what it meant keeps its bytes. New text is escaped only where Markdown would misread it.
+- **Comments, definitions and lines of raw HTML** that open or close a wrapper are no part of the value. The writer keeps them between the blocks.
+- **What Markdown cannot say** becomes HTML in the file: a table with a column added, for one.
+
+## The Markdown it reads
+
+CommonMark with frontmatter, math, footnotes, `~~strikethrough~~`, task lists and directives (`:::note`). `markdownWriter({ markdown })` and `parseMarkdown(text, markdown)` take the rest, and must be given the same:
+
+| Option | Reads | Default |
+| --- | --- | --- |
+| `gfm: { tables, autolinks }` | GitHub's tables and bare addresses | off |
+| `mark` | `==marked==` | on |
+| `supersub` | `H~2~O` and `x^2^` | on |
+| `figure` | an image with a title, alone in its paragraph, as a figure | on |
+| `directives` | the element each directive name stands for | `tip`, `warning`, `danger`, `info` and `aside` |
+
+The writer answers for `.md` files unless `claims` says otherwise.
+
+## What it refuses
+
+Every code is a shared one. The writer reads the file again with the edit in it, and answers `edit-read-back` when
+
+- a block of another section would change, as when a definition it needs is deleted;
+- a path would come to name another section. A heading `A` cannot be renamed `B` where a `B` already follows;
+- a block would not read as given.
 
 ## What it does not do
 
-It holds no document, no file and no editor: what changed, and which old block a new one stands for, is the caller's (by node identity in an editor, by the bytes a block had in the writer). It imports no ProseMirror, no BelType and no Provenance: Provenance's writer is met by shape, as its spec asks. It needs a DOM (`document`, for `<template>` and element comparison): a page's, or in node one the caller installs. A table's columns and alignment do not change (the table changes lane) and a column is never re-padded; a directive binding's `render` hook is not run (its directive means the element core would give it without one), and a container's label is only its first paragraph after the title, told from the content by the content's count; a title holding markup changes lane; a parent's prefix is spaces only; a text run whose bytes are not its value (an escape, an entity) is written fresh once touched; a list's items pair with the old by meaning from both ends, so an item edited in the same change as an insertion beside it is written fresh, and an inserted item in an ordered list does not renumber the items below; a loose list turned tight keeps the blank lines inside its items, so it changes lane when they would keep it loose. The notations are read from values, as core reads them, so an escaped delimiter is a delimiter: typed text holding a pair of `^`, `~` or `==`, which no escape keeps text, makes its paragraph change lane.
+- It changes no table's columns or alignment, and pads no column again. A table changed so becomes HTML.
+- An item edited in the same write that adds or removes the one beside it counts as new: a labelled link in it is written `[text](address)`. Two writes, one for each, keep the label.
+- Typed text with a pair of `^`, `~` or `==` in it cannot be escaped, so its paragraph becomes HTML. A list that turns tight or loose may too.
+- A block put before a section's heading joins the section above.
+- A file that mixes line endings gets LF in its new lines. One with CRLF throughout keeps to it.
 
-## Extracted from
+## The entries
 
-The studio, beltype-studio-experiment's `src/markdown/stenographers/` at commit `3a526b0` (branch `round/markdown-1`), as prosemirror-stores was: built and proved there against BelType's manual, the pages and Provenance, then moved when green. The plan is the studio's `notes/markdown-plan.md`, the record of its round `notes/markdown-results.md`. The studio keeps what is its own: the read into its schema, the file as a client of its authority, saving, the venue host and the Markdown pane.
+| Import | Gives |
+| --- | --- |
+| `/writer` | `markdownWriter`, `outline(tree, text)`, `writeRun` (a section written with no reading back) and `step` (a heading as a path's step) |
+| `/parse` | `parseMarkdown(text, markdown, defs)`: the [mdast](https://github.com/syntax-tree/mdast) tree, every node with its exact position. `defs` are the definitions a piece of a file needs |
+| `/html` | `hastOf`, `htmlOf` and `domOf`: what a node means in HTML. `means(element, node)`: whether the two are one |
+| `/write` | `writeNode(element, { text, column, defs, markdown })`: one node over its old text, or `null`. `writeFresh(element)`: a block with no old text |
+| `/flow` | `writeFlow` and `partners`: a list of blocks over old ones, and which old block each stands for |
 
-## Proved by
+`/html`, `/write` and `/flow` also export the smaller parts these are built of.
 
-`npm test`, under `node:test` with happy-dom as the DOM (a dev dependency only): 109 tests. Over BelType's manual (`fixtures/`, its nine files as they were on 2026-10-29, the manual's GFM options): every paragraph, heading, list and list item, written from its style alone, is its slice byte for byte, and every other top-level block keeps its bytes; a key typed at the end of every top-level paragraph and heading reads back as the edited node with only the typed bytes changed (after a colon, the colon escaped too). The writer: the outline's paths and their escapes and ordinals, `locate` in bytes over UTF-8, every run of a file written again from its own value equal to its bytes, one paragraph changed changing only it, a malformed value refused. The list (`test/list.test.js`): items inserted, deleted, ticked, a list turned tight and loose, each in exact bytes and read back, on small lists and on every tight list of the manual. The figure (`test/figure.test.js`): core's figure read, none in a tight list item, caption, alt, source and id each rewritten alone. The notations (`test/dialect.test.js`): core's elements and classes, positions through escapes, typing inside and beside them, what they cannot carry written as HTML. The containers (`test/table.test.js`, `test/quote.test.js`, `test/directive.test.js`): every table and directive of the manual with one cell or one paragraph changed writes only those bytes; directives read as core renders them, titles and attributes written alone; quotes on small cases, lazy lines and nesting; each with the element serialized without the line ends between its elements. `test/review.test.js`: the review's findings, one case each. `test/layers.test.js`: every import is a sibling or a package of the Markdown parse.
+## Status
+
+Passes all seven laws of the stenographers' suite over a manual of nine files. There, every paragraph, heading and list written from its style alone is its old text to the byte. Before 1.0 a minor version may break something: the [changelog](https://codeberg.org/egildo/stenographers/src/branch/main/packages/markdown/CHANGELOG.md) lists breaks first.
+
+## License
+
+[MIT](LICENSE)

@@ -1,6 +1,7 @@
 {
   "name": "stenographers-monorepo",
   "private": true,
+  "description": "Writers that put an edited value back over its old bytes, in the author's style, and touch nothing else.",
   "type": "module",
   "workspaces": [
     "packages/*"

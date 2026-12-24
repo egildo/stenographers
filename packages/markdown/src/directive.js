@@ -1,10 +1,7 @@
-// The directive: core's rule (BelType's packages/core/src/plugins/directives.js) and the container's stenographer, which ./write.js's `block` asks for the element a container directive means. `directives` marks each container and leaf directive of a tree of the plain parse, in place, with the element core gives it (`data.hName`, `data.hProperties`): a built-in's or a binding's tag and class, any other name a `div` (a leaf a `span`) of class `directive directive-name`, the author's attributes over the class (an author's `.class` replaces it, as core's spread does). A binding's container takes its `title` attribute, or the binding's default title, as a first paragraph of class `directive-title` (`data.directiveTitle`, which ./html.js's `hastOf` draws), the attribute not written on the element. Its children and their positions are left as they are.
-//
-// The container's write: `:::name[label]{attributes}` … `:::` over its old bytes. Its first `p` after the title is the label when the directive has one (to-hast renders it as a paragraph flagged `directiveLabel`). The opening line and the closing fence keep their bytes; a label that changed is written inside its brackets; a title that changed is written inside its attribute's quotes, an attribute added or removed alone; the content is a flow (./flow.js) over the old blocks, paired with the new by meaning from both ends inward and in order in the middle when the counts match. A nested directive is one of those blocks, so writeNode routes it back here. The result is read back and refuses unless it means the element; an unclosed directive refuses.
-import { isBlock, span, start, end, inline } from './write.js';
-import { parseMarkdown } from './parse.js';
-import { domOf, means, bare } from './html.js';
-import { writeFlow } from './flow.js';
+// The directive: the rule of BelType's package `core` (its plugins/directives.js) and the container's stenographer. `directives` marks each container and leaf directive of a tree of the plain parse, in place, with the element core gives it: a built-in's or a binding's tag and class, any other name a `div` (a leaf a `span`) of class `directive directive-name`, the author's attributes over the class. A binding's container takes its `title` attribute, or the binding's default title, as a first paragraph of class `directive-title`. The container is written over its own bytes: its opening line keeps what did not change of its label, its title and its attributes, its closing fence stays, and what is between them is a flow (./flow.js). The result is read back and must mean the element, or the directive refuses; an unclosed one refuses.
+import { isBlock, span, start, end, inline, readBack } from './write.js';
+import { means, bare } from './html.js';
+import { flowOver } from './flow.js';
 
 /** Core's built-ins, as its directives plugin has them. */
 export const BUILT_IN = {
@@ -18,11 +15,13 @@ export const BUILT_IN = {
 /**
  * Marks each container and leaf directive of a tree, in place, with the element core gives it.
  * @param {object} tree the plain parse's mdast
- * @param {Record<string, { tag?: string, className?: string, defaultTitle?: string }>} [bound] the venue's `directives:` bindings, over the built-ins (a binding's `render` hook is not run here)
+ * @param {Record<string, { tag?: string, className?: string, defaultTitle?: string }>} [bound] the caller's directives, over the built-ins (a BelType binding's `render` hook is not run here)
  */
 export function directives(tree, bound = {}) {
   const table = { ...BUILT_IN, ...bound };
   (function walk(node) {
+    // A text directive has no element of its own here, so it is a `span`: inline, it stays in its paragraph, where to-hast's default, a `div`, would close it.
+    if (node.type === 'textDirective') node.data = { ...node.data, hName: 'span' };
     if (node.type === 'containerDirective' || node.type === 'leafDirective') {
       const b = Object.hasOwn(table, node.name) ? table[node.name] : null;
       const attributes = { ...node.attributes };
@@ -98,7 +97,7 @@ function reattribute(head, after, had, want) {
 }
 
 /**
- * A directive container's bytes over its old slice, or null (the lane change).
+ * A directive container's bytes over its old slice, or null, for its parent to write.
  * @param {Element} el the directive as the HTML it means
  * @param {object} md the containerDirective's mdast
  * @param {object} ctx the stenographers' context (./write.js)
@@ -113,9 +112,8 @@ export function directive(el, md, ctx) {
   if (lastNl < a || !/^ {0,3}:{3,}[ \t]*$/.test(text.slice(lastNl + 1, b))) return null;
   const label = md.children[0]?.data?.directiveLabel ? md.children[0] : null;
   const old = md.children.slice(label ? 1 : 0);
-  const nodes = [...el.childNodes];
-  if (nodes.some((n) => (n.nodeType === 3 ? /\S/.test(n.data) : !isBlock(n)))) return null;
-  const news = nodes.filter((n) => n.nodeType === 1);
+  const news = [...el.childNodes].filter((n) => n.nodeType !== 3 || /\S/.test(n.data));
+  if (news.some((n) => n.nodeType !== 8 && !isBlock(n))) return null;
   // The title: a binding's first paragraph, plain text, the attribute's value; gone, the attribute goes.
   const titleEl = 'defaultTitle' in own && news[0]?.localName === 'p' && news[0].getAttribute('class') === 'directive-title' ? news.shift() : null;
   if (titleEl && [...titleEl.childNodes].some((n) => n.nodeType !== 3)) return null;
@@ -151,25 +149,12 @@ export function directive(el, md, ctx) {
   head = reattribute(head, after + head.length - (open - a), had, want);
   if (head == null) return null;
 
-  const same = (i, j) => !ctx.force && means(news[i], old[j]);
-  const n = news.length, m = old.length;
-  let h = 0;
-  while (h < n && h < m && same(h, h)) h++;
-  let t = 0;
-  while (t < n - h && t < m - h && same(n - 1 - t, m - 1 - t)) t++;
-  const blocks = news.map((e, i) => {
-    const edge = i < h || i >= n - t;
-    return { el: e, j: edge ? (i < h ? i : m - n + i) : n === m ? i : -1, same: edge };
-  });
-  const file = { defs: ctx.defs, markdown: ctx.markdown };
-  // No new blocks: nothing between the fences. Old blocks: the flow over the lines between them. None old: the flow alone.
-  let body = '';
-  if (n) body = (m ? writeFlow(blocks, { text, spans: old.map((k) => [start(k), end(k)]), from: open + 1, to: lastNl + 1 }, file) : writeFlow(blocks, { text: '', spans: [] }, file)).text;
+  const body = flowOver(news, old, { text: text.slice(open + 1, lastNl + 1), base: open + 1 }, ctx);
   const out = `${head}\n${body}${text.slice(lastNl + 1, b)}`;
 
   // Read back as a whole; a title deleted reads back as the default one, which is what core shows.
-  const back = parseMarkdown(ctx.defs ? `${out}\n\n${ctx.defs}` : out, ctx.markdown).children[0];
-  const dom = back?.type === 'containerDirective' && end(back) === out.length && domOf(back).find((d) => d.nodeType === 1);
+  const { md: back, dom: read } = readBack(out, ctx);
+  const dom = back?.type === 'containerDirective' && end(back) === out.length && read;
   if (!dom) return null;
   const mine = bare(el);
   if (!titleEl?.textContent) {

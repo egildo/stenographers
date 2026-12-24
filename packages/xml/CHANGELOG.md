@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — 2026-12-24
+
+- **Breaking: an element's `scope` is no longer a `Map`.** It answers `scope.get(prefix)` and nothing else. A small file that declared many prefixes could exhaust the memory.
+- **Breaking: more than 256 elements that declare a namespace, each inside the other, are refused.** `root` throws and `open` answers `open-unreadable`.
+- **Breaking: a `DOCTYPE` is read whole.** `<!DOCTYPE a foo>`, or a `SYSTEM` or `PUBLIC` without its literals, is refused. A `>` or a `[` inside a literal is read.
+- **Breaking: an array with a hole throws a `TypeError`.**
+- **Breaking: Node 22 or later.**
+- **`insert` takes a list of elements**, and reads back what goes in, not the whole document.
+- **`write` costs its value, not the file.** If the bytes given to `open` have changed since, it is `edit-read-back`.
+- **Reading is faster.**
+
 ## 0.2.0 — 2026-12-12
 
 - **`make` writes a new document, and `insert` adds an element.** Two plain functions beside the reading, so a BCF

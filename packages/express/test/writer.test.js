@@ -34,6 +34,15 @@ test('an attribute\'s name and an item\'s, written over their bytes alone', () =
   assert.equal(after('awkward.exp', ['/Thing/1', 'Total']), textOf('awkward.exp').replace('Count, Weight :', 'Total, Weight :'));
 });
 
+test('a byte order mark is passed over and counted', () => {
+  const marked = Buffer.concat([Buffer.of(0xef, 0xbb, 0xbf), bytesOf('native.exp')]), doc = expressWriter().open(marked).document, { edit } = doc.write('/LibBook/1', 'Leaves');
+  const text = (from, to) => decoder.decode(marked.subarray(from, to));
+  assert.equal(text(edit.start, edit.end), 'Pages');
+  const whole = doc.locate('');
+  assert.match(text(whole.start, whole.end), /^SCHEMA LIBRARY1;[\s\S]*END_SCHEMA;$/);
+  for (const t of ['\ufeff', '\ufeff\ufeffSCHEMA s; END_SCHEMA;', 'SCHEMA s; \ufeffEND_SCHEMA;']) assert.equal(expressWriter().open(new TextEncoder().encode(t)).code, 'open-unreadable'); // one, and at the start
+});
+
 test('the name already there answers its old bytes, which are its own', () => {
   const bytes = bytesOf('awkward.exp'), doc = expressWriter().open(bytes).document;
   for (const p of ['/Plant/0', '/SoilEnum/2', '/Climber/0']) {
@@ -61,7 +70,7 @@ test('refusals', () => {
   assert.equal(code('native.exp', '/LibBook/0/0', 'X'), 'edit-target-absent');
   assert.equal(code('native.exp', '/LibBook', 'LibVolume'), 'edit-unrepresentable');
   assert.equal(code('native.exp', '', 'X'), 'edit-unrepresentable');
-  for (const v of ['', '1st', 'two words', '_x', 'Pagés', 'SELECT', 'end_entity', 5, null, ['Pages']]) assert.equal(code('native.exp', '/LibBook/1', v), 'edit-unrepresentable', String(v));
+  for (const v of ['', '1st', 'two words', '_x', 'Pagés', 'SELECT', 'end_entity', '\ud800', 5, 1n, null, ['Pages'], [1n], new Map([['Pages', 1n]])]) assert.equal(code('native.exp', '/LibBook/1', v), 'edit-unrepresentable', String(v));
   assert.equal(code('awkward.exp', '/Climber/0', 'Bed'), 'edit-unrepresentable'); // a redeclaration: renamed where it is declared
   // Read back: a name twice in one scope, a name inherited already, a name an inverse or a redeclaration uses.
   assert.equal(code('native.exp', '/LibBook/1', 'StandsOn'), 'edit-read-back');
@@ -73,6 +82,7 @@ test('refusals', () => {
   const doc = expressWriter().open(bytesOf('native.exp')).document;
   assert.throws(() => doc.write(5, 'X'), TypeError);
   assert.throws(() => doc.write('/LibBook/1', { name: 'X' }), TypeError);
+  assert.throws(() => doc.write('/LibBook/1', [, 'X']), TypeError); // a hole is no value
   assert.equal(doc.locate('/Nowhere').code, 'edit-target-absent');
   for (const bytes of ['', 'ISO-10303-21;', 'SCHEMA s; ENTITY e;', '\x00\xff'].map((t) => new TextEncoder().encode(t))) assert.equal(expressWriter().open(bytes).code, 'open-unreadable');
 });

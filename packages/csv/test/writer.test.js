@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { csvWriter, table } from '../src/writer.js';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { csvWriter, format, table } from '../src/writer.js';
 
 const dir = path.resolve(import.meta.dirname, '../fixtures');
 const decoder = new TextDecoder();
@@ -130,8 +131,137 @@ test('a key column: rows named by it, the first cell a plain cell; without it th
   assert.throws(() => csvWriter({ key: 1 }), TypeError);
 });
 
+test('a file Excel saved as UTF-8 opens with a byte order mark: it is kept, its 3 bytes are counted, and it is no part of the first header', () => {
+  const kept = new TextDecoder('utf-8', { ignoreBOM: true });
+  const bytes = bytesOf('excel.csv'), text = kept.decode(bytes);
+  assert.equal(text[0], '\uFEFF');
+  const edited = (edit) => { const { start, end, bytes: out } = edit(csvWriter({ key: 'Nome' }).open(bytes).document).edit; return kept.decode(new Uint8Array([...bytes.subarray(0, start), ...out, ...bytes.subarray(end)])); };
+  assert.equal(edited((d) => d.write('/massetto/Spessore', '9')), text.replace('massetto,8,', 'massetto,9,'));
+  assert.equal(edited((d) => d.write('/guaina/Nota', 'ardesiata')), text.replace('bitume, liscia', 'ardesiata'));
+  assert.equal(edited((d) => d.add('/rasante', new Map([['Spessore', '2']]))), `${text}rasante,2,\r\n`);
+  assert.equal(edited((d) => d.remove('/intonaco')), text.replace('intonaco,"1,5",\r\n', ''));
+  const root = csvWriter().open(bytes).document.locate('');
+  assert.deepEqual([root.start, root.end], [0, bytes.length]);
+});
+
 test('shifted: a row named by its first cell never shifts', () => {
   const doc = csvWriter().open(bytesOf('bare.csv')).document;
   const newer = csvWriter().open(new TextEncoder().encode('Name,Value\nz,0\na,1\nb,2\n')).document;
   assert.equal(doc.shifted('/b/Value', newer), false);
+});
+
+test('a new row takes the line ending of the header record, not a break inside a quoted header', () => {
+  const enc = (s) => new TextEncoder().encode(s);
+  assert.equal(after(enc('Name,"Layers\n(mm)"\r\na,1\r\n'), (d) => d.add('/b', new Map([['Layers\n(mm)', '2']]))), 'Name,"Layers\n(mm)"\r\na,1\r\nb,2\r\n');
+  assert.equal(table('Name,"Layers\r\n(mm)"').eol, '\n', 'a header with no line ending names none');
+});
+
+test('one column: an emptied cell is written "", since a blank line is not a row to every reader and at the end of the file to none', () => {
+  const enc = (s) => new TextEncoder().encode(s), empty = new Map([['Name', '']]);
+  assert.equal(after(enc('Name\nx'), (d) => d.write('/x', empty)), 'Name\n""');
+  assert.equal(after(enc('Name\nx\ny\n'), (d) => d.write('/x', empty)), 'Name\n""\ny\n');
+  assert.equal(after(enc('Name\rx\ny\n'), (d) => d.write('/x', empty)), 'Name\r""\ny\n', 'nor do the two line endings become one');
+  assert.equal(after(enc('Name'), (d) => d.add('/', new Map())), 'Name\n""');
+  assert.equal(after(enc('Name\n'), (d) => d.add('/', new Map())), 'Name\n""\n');
+  assert.equal(after(enc('Name\n\nx'), (d) => d.write('/', empty)), 'Name\n\nx', 'a blank row already there is left blank');
+});
+
+test('a row removed takes no blank row with it', () => {
+  const enc = (s) => new TextEncoder().encode(s);
+  assert.equal(after(enc('Name\n\nx'), (d) => d.remove('/x')), 'Name\n\n');
+  assert.equal(after(enc('a,b\n1,2\n\n3,4'), (d) => d.remove('/3')), 'a,b\n1,2\n\n');
+  // A carriage return and a line feed left side by side would be one line ending, and the blank row between them gone.
+  assert.equal(after(enc('Name\rx\n\ny\n'), (d) => d.remove('/x')).code, 'edit-read-back');
+});
+
+test('two edits at one place are right in either order, or overlap', () => {
+  const both = (text, ...edits) => {
+    const bytes = new TextEncoder().encode(text), { document } = csvWriter().open(bytes), [a, b] = edits.map(([verb, ...rest]) => document[verb](...rest).edit);
+    if (a.start < b.end && b.start < a.end) return 'overlap';
+    const [first, last] = [b, a].sort((x, y) => x.start - y.start || x.end - y.end);
+    return decoder.decode(new Uint8Array([...bytes.subarray(0, first.start), ...first.bytes, ...bytes.subarray(first.end, last.start), ...last.bytes, ...bytes.subarray(last.end)]));
+  };
+  for (const [text, a, b, out] of [
+    // An empty cell that ends the file, and a row added after it.
+    ['K,V\na,', ['write', '/a/V', '1'], ['add', '/b', new Map([['V', '2']])], 'K,V\na,1\nb,2'],
+    // The last row removed leaves the line ending of the blank row before it, which a row added would bring too.
+    ['K\n\na', ['remove', '/a'], ['add', '/b', new Map()], 'overlap'],
+    // A carriage return and a line feed that two rows kept apart.
+    ['K\ra\né\n\n', ['remove', '/a'], ['remove', '/é'], 'overlap'],
+    ['K\na', ['remove', '/a'], ['add', '/b', new Map()], 'K\nb'],
+    ['K\ra\rb\r', ['remove', '/a'], ['remove', '/b'], 'K\r']
+  ]) for (const pair of [[a, b], [b, a]]) assert.equal(both(text, ...pair), out, `${JSON.stringify(text)}: ${pair.map((e) => e.slice(0, 2).join(' ')).join(' and ')}`);
+});
+
+test('a lone surrogate is refused in a cell, a row, a key and a new row', () => {
+  const edit = (f) => after(bytesOf('bare.csv'), f).code, half = '😀'.slice(0, 1);
+  assert.equal(edit((d) => d.write('/a/Value', half)), 'edit-unrepresentable');
+  assert.equal(edit((d) => d.write('/a', new Map([['Value', half]]))), 'edit-unrepresentable');
+  assert.equal(edit((d) => d.write('/a', new Map([['Name', half]]))), 'edit-unrepresentable');
+  assert.equal(edit((d) => d.add(`/${half}`, new Map())), 'edit-unrepresentable');
+  assert.equal(edit((d) => d.add('/c', new Map([['Value', half]]))), 'edit-unrepresentable');
+});
+
+test('table: a byte order mark the caller\'s text kept is no part of the first header, and counts in every offset', () => {
+  for (const header of ['Name', '"Name"']) {
+    const text = `\uFEFF${header},V\na,1\n`, { records } = table(text);
+    assert.deepEqual(records[0].cells.map((c) => c.value), ['Name', 'V']);
+    assert.equal(text.slice(records[0].from, records[0].to), `${header},V`);
+    assert.equal(text.slice(records[1].cells[1].from, records[1].cells[1].to), '1');
+  }
+  assert.equal(csvWriter().open(new TextEncoder().encode('\uFEFF')).code, 'open-unreadable');
+});
+
+test('a TSV file is this member with a tab as delimiter', () => {
+  const tsv = csvWriter({ delimiter: '\t', claims: (location) => /\.tsv$/i.test(location) });
+  assert.deepEqual([tsv.claims('floors/types.tsv'), tsv.claims('types.csv')], [true, false]);
+  const bytes = new TextEncoder().encode('Name\tLayers, mm\tNote\na\t1,5\t"two\tthree"\nb\t2\t\n');
+  const edited = (edit) => after(bytes, edit, { delimiter: '\t' });
+  assert.equal(edited((d) => d.write('/a/Layers, mm', '1,7')), 'Name\tLayers, mm\tNote\na\t1,7\t"two\tthree"\nb\t2\t\n');
+  assert.equal(edited((d) => d.write('/b/Note', 'four\tfive')), 'Name\tLayers, mm\tNote\na\t1,5\t"two\tthree"\nb\t2\t"four\tfive"\n');
+  assert.equal(edited((d) => d.add('/c', new Map([['Note', 'a, b']]))), 'Name\tLayers, mm\tNote\na\t1,5\t"two\tthree"\nb\t2\t\nc\t\ta, b\n');
+});
+
+test('rows that share a key open in one pass', () => {
+  const bytes = new TextEncoder().encode(`Day,V\n${'lun,1\n'.repeat(30_000)}`), start = performance.now();
+  assert.equal(csvWriter().open(bytes).document.locate('/lun').code, 'row-key-duplicate');
+  const took = performance.now() - start;
+  assert.ok(took < 1000, `${took.toFixed(0)} ms`);
+});
+
+// Every operation on random files: the records after it are the records before it, byte for byte, but for the one it names. Line ends are mixed on purpose. Python's csv, where the system has it, reads the results as `table` does; a blank line is a row of no cells to it.
+const PYTHON = 'import csv, io, json, sys\nprint(json.dumps([list(csv.reader(io.StringIO(t, newline=""))) for t in json.load(sys.stdin.buffer)]))';
+test('random files: an edit changes the one record it names and no other', (t) => {
+  let seed = 1; // mulberry32
+  const random = (n) => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
+  const pick = (from) => from[random(from.length)];
+  const VALUES = ['', '', 'a', 'è', '😀', ' s ', 'x,y', '"', 'l\nm', '\r', '\uFEFF'];
+  const raw = (text) => table(text).records.map((r) => text.slice(r.from, r.to));
+  const kept = new TextDecoder('utf-8', { ignoreBOM: true });
+  const results = [];
+  for (let i = 0; i < 3000; i++) {
+    const columns = ['H', 'I\nI', 'J'].slice(0, 1 + random(3)), ends = pick([['\n'], ['\r\n'], ['\r'], ['\n', '\r\n', '\r']]);
+    const row = (values) => values.map((v) => format(v, random(4) === 0)).join(',');
+    const lines = [row(columns), ...Array.from({ length: random(5) }, (_, r) => row(columns.map((_, c) => (c ? pick(VALUES) : pick(['', `k${r}`, `k${r}`])))))];
+    const text = pick(['', '\uFEFF']) + lines.map((line, l) => line + (l === lines.length - 1 && random(2) ? '' : pick(ends))).join('');
+    const bytes = new TextEncoder().encode(text), { document } = csvWriter().open(bytes), before = raw(text);
+    const { records } = table(text), at = 1 + random(4), key = records[at]?.cells[0].value ?? 'new', path = `/${key}`;
+    const value = new Map(columns.map((h, c) => [h, c ? pick(VALUES) : pick([key, '', 'other'])]));
+    for (const [op, r] of Object.entries({ add: document.add(path, new Map([...value, ['H', key]])), write: document.write(path, value), remove: document.remove(path) })) {
+      if (!r.ok) { assert.ok(['edit-target-absent', 'edit-target-exists', 'row-key-duplicate', 'row-ragged', 'edit-read-back'].includes(r.code), r.code); continue; }
+      const now = kept.decode(new Uint8Array([...bytes.subarray(0, r.edit.start), ...r.edit.bytes, ...bytes.subarray(r.edit.end)]));
+      const after = raw(now), says = JSON.stringify([op, path, text, now]);
+      if (op === 'remove') assert.deepEqual(after, before.toSpliced(at, 1), says);
+      else {
+        const place = op === 'add' ? before.length : at;
+        assert.deepEqual(table(now).records[place].cells.map((c) => c.value), [...(op === 'add' ? new Map([...value, ['H', key]]) : value).values()], says);
+        assert.deepEqual(after.toSpliced(place, 1), op === 'add' ? before : before.toSpliced(at, 1), says);
+      }
+      results.push(now.replace('\uFEFF', ''));
+    }
+  }
+  assert.ok(results.length > 3000, `${results.length} edits`);
+  if (spawnSync('python3', ['-I', '-c', 'import csv']).status !== 0) return t.diagnostic('no python3 on this system: `table` alone reads the results');
+  const read = JSON.parse(execFileSync('python3', ['-I', '-c', PYTHON], { input: JSON.stringify(results), maxBuffer: 1 << 28 }));
+  results.forEach((text, i) => assert.deepEqual(table(text).records.map((r) => (r.from === r.to ? [] : r.cells.map((c) => c.value))), read[i], JSON.stringify(text)));
 });

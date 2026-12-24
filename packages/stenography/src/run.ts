@@ -1,5 +1,5 @@
 // The suite as node:test tests: one per law, named by the law, its failures in the message (spec.md, "The suite").
-// A law the host lists as known is a visible skip with its reason.
+// A law the host lists as known is a visible skip with its reason while it fails.
 
 import { test } from "node:test";
 import { check, type Host } from "./check.ts";

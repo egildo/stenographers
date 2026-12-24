@@ -1,4 +1,4 @@
-// Provenance's EXPRESS writer, by shape (nothing here imports Provenance), and before that the EXPRESS reader. EXPRESS is ISO 10303-11, the language a STEP schema is written in: buildingSMART publishes each IFC version as one .exp file. `schema(bytes)` reads one SCHEMA into plain data: every ENTITY (abstract or not, its supertypes, its explicit, derived and inverse attributes, the labels of its UNIQUE and WHERE rules) and every TYPE (an enumeration, a select or a defined type), each with its byte span. Expressions are stepped over, never parsed: a rule's body, a DERIVE's formula, a SUPERTYPE OF constraint, and the FUNCTION, PROCEDURE, RULE, CONSTANT and SUBTYPE_CONSTRAINT blocks. `attributes`, `supertypes`, `isKindOf`, `subtypes` and `resolve` answer what every caller asks of a schema, so none derives it again. The writer writes a name: an entity's own explicit attribute or an enumeration's item, over its old bytes. The bytes are read one character each, so every offset here is a byte offset.
+// The EXPRESS reader, and on it the stenographer. EXPRESS is ISO 10303-11, the language a STEP schema is written in. `schema` reads one SCHEMA into plain data, each declaration with its byte span; expressions, and the blocks that hold only them, are stepped over, never parsed. The functions after it answer what every caller asks of a schema, so none derives it again. The writer writes a name over its old bytes. The bytes are read one character each, so every offset here is a byte offset.
 // ponytail: one SCHEMA a file, no USE FROM or REFERENCE FROM, no EXPRESS edition 2 extensions (EXTENSIBLE, BASED_ON, RENAMED): each is refused, not misread.
 
 const latin = new TextDecoder('latin1'); // one character per byte, whatever the byte
@@ -19,7 +19,7 @@ const EOL = /[\r\n]/g;
 /** The tokens of an EXPRESS text: words, numbers, strings and single characters (`:=`, and the instance comparisons `:=:` and `:<>:`, are one), each `{ text, u, word, from, to }`; remarks, `(* … *)` nested and `--` to the line's end, are passed over. */
 function tokenize(text, fail) {
   const out = [];
-  for (let i = 0; i < text.length;) {
+  for (let i = text.startsWith('\xef\xbb\xbf') ? 3 : 0; i < text.length;) { // past a byte order mark
     const c = text[i];
     if (c <= ' ') { i++; continue; }
     if (c === '(' && text[i + 1] === '*') {
@@ -278,14 +278,14 @@ const freeze = (x) => {
   for (const v of x instanceof Map ? x.values() : Object.values(x)) freeze(v);
   return x;
 };
-// An answer is worked out once a schema and a question, then given again: a caller may ask per instance.
+// An answer is worked out once a schema and a name, then given again: a caller may ask per instance.
 const memo = (f) => {
   const all = new WeakMap();
-  return (s, name, ...rest) => {
-    if (typeof name !== 'string') return f(s, name, ...rest);
+  return (s, name) => {
+    if (typeof name !== 'string') return f(s, name);
     if (!all.has(s)) all.set(s, new Map());
-    const k = `${key(name)} ${JSON.stringify(rest)}`, m = all.get(s);
-    if (!m.has(k)) m.set(k, freeze(f(s, name, ...rest)));
+    const k = key(name), m = all.get(s);
+    if (!m.has(k)) m.set(k, freeze(f(s, name)));
     return m.get(k);
   };
 };
@@ -316,15 +316,11 @@ export function isKindOf(s, name, of) {
   return s.entities.has(key(name)) && (key(name) === key(of) || supertypes(s, name).some((n) => key(n) === key(of)));
 }
 
+const entitiesWhere = (test) => memo((s, name) => (s.entities.has(key(name)) ? [...s.entities.values()].filter((e) => test(s, e, name)).map((e) => e.name) : undefined));
+const direct = entitiesWhere((s, e, name) => e.supertypes.some((n) => key(n) === key(name)));
+const below = entitiesWhere((s, e, name) => key(e.name) !== key(name) && isKindOf(s, e.name, name));
 /** An entity's subtypes, in the file's order, by name as written: the direct ones, or with `all` every one below it. */
-export const subtypes = memo((s, name, { all = false } = {}) => {
-  if (!s.entities.has(key(name))) return undefined;
-  const out = [];
-  for (const e of s.entities.values()) {
-    if (all ? key(e.name) !== key(name) && isKindOf(s, e.name, name) : e.supertypes.some((n) => key(n) === key(name))) out.push(e.name);
-  }
-  return out;
-});
+export const subtypes = (s, name, { all = false } = {}) => (all ? below : direct)(s, name);
 
 /**
  * An entity's explicit attributes in STEP physical-file order: its supertypes' first, from the root down, then its own. Each `{ name, entity, optional, type, derived }`: `entity` declares it; `derived` is true where a subtype on the way down redeclares it as derived, a place that still stands in the file and holds `*`. An explicit attribute redeclared explicit keeps its place, with the type and OPTIONAL of the redeclaration. A redeclaration `SELF\X.a` is of the `a` X declares or inherits, so two supertypes may each give an `a`. Undefined for a name that is no entity.
@@ -396,7 +392,7 @@ const names = (s) => {
 };
 
 // Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its shared code.
-const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
+const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && [...v].every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
 const pointer = (path) => {
   if (typeof path !== 'string') throw new TypeError(`a path is a string, not ${typeof path}`);
   return path === '' || (path.startsWith('/') && !/~(?![01])/.test(path));
@@ -430,7 +426,7 @@ export function expressWriter({ claims = (location) => /\.exp$/i.test(location) 
             if (n.ok === false) return n;
             if (!/^\/[^/]+\/\d+$/.test(path)) return refuse('edit-unrepresentable', `${JSON.stringify(path)} is a schema or a declaration: located, not written`);
             if (value === n.name) return { ok: true, edit: { start: n.from, end: n.to, bytes: Uint8Array.prototype.slice.call(bytes, n.from, n.to) } };
-            if (typeof value !== 'string' || !NAME.test(value) || RESERVED.has(key(value))) return refuse('edit-unrepresentable', `${JSON.stringify(value)} is not an EXPRESS name`);
+            if (typeof value !== 'string' || !NAME.test(value) || RESERVED.has(key(value))) return refuse('edit-unrepresentable', `${typeof value === 'string' ? JSON.stringify(value) : 'a value other than a string'} is not an EXPRESS name`);
             if (n.redeclares) return refuse('edit-unrepresentable', `${JSON.stringify(path)} redeclares ${n.redeclares.entity}.${n.name}: rename it where it is declared`);
             // Read back: the whole schema, read again, holds the name at the same path; a name twice in a scope, or one an inverse or a redeclaration used, is refused there.
             // ponytail: a rename is not followed into the rules, formulas and functions that use the name; they are stepped over, never read.

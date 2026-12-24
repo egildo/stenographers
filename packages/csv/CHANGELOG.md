@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — 2026-12-24
+
+- **Breaking: a lone surrogate is `edit-unrepresentable`** in a cell, a row or a key. It was written as U+FFFD.
+- **Breaking: an array with a hole throws a `TypeError`**, as a plain object does. It was refused.
+- **Breaking: `table` leaves a byte order mark out of the first header.** Offsets still count from the start of the text given.
+- **Breaking: Node 22 or later.**
+- **A byte order mark is counted.** Every edit of a file that Excel saved as UTF-8 landed three bytes early.
+- **A new row takes the header's line ending**, and `table`'s `eol` is the same. It was the first break in the file, which may stand inside a quoted header.
+- **In a file of one column an empty cell is written `""`.** It left a blank line, which many readers skip.
+- **Removing the last row leaves a blank row before it where it was.**
+- **A removal that would join two line endings into one is `edit-read-back`.** It took a blank row along.
+- **Two edits applied together at the end of a file no longer spoil each other.** A value written in an empty last cell could land in a row added beside it. A row added and one removed after a blank row, or two removed between a CR and an LF, overlap where they added or lost a blank row.
+- **Quoted cells, and rows that share a key, read faster.**
+
 ## 0.4.0 — 2026-11-08
 
 - **A key column.** `csvWriter({ key })` takes the header of the column that names a row, CSVW's
