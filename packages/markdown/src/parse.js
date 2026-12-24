@@ -22,7 +22,7 @@ import { directives } from './directive.js';
 
 /**
  * @typedef {{ gfm?: { autolinks?: boolean, tables?: boolean }, mark?: boolean, supersub?: boolean, figure?: boolean, directives?: Record<string, { tag?: string, className?: string, defaultTitle?: string }> }} Markdown
- *   the venue's `markdown:` options, in core's shape and under core's names: GFM's autolink literals and tables, off unless asked for (BelType's manual has both on); `==mark==`, `~sub~` and `^sup^`, and a titled image alone in its paragraph as a figure, on unless switched off; the directives' bindings over core's built-ins (the config's `directives:`, a `render` hook not run)
+ *   the options of BelType's `markdown:` setting, under its names: GFM's autolink literals and tables, off unless asked for; `==mark==`, `~sub~` and `^sup^`, and a titled image alone in its paragraph as a figure, on unless switched off; `directives`, the element each name stands for, over the built-ins
  */
 
 // Two things the parser leaves to be found on its tree. An underlined heading that follows definitions on the next line is given their place too, so it is made to begin at its text. A reference means its definition's target, which stands elsewhere in the file, so the target is put on the reference (`url` and `title`, as a link has them) and a node read alone means what it means in its file. The first definition of a label counts, but one that stands from `from` on, the file's own, before any the piece holds.

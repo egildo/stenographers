@@ -1,4 +1,4 @@
-// Provenance's XML writer, by shape (nothing here imports Provenance), over UTF-8 XML 1.0 with namespaces, a BOM allowed: what an IDS file is written in. A path is a JSON Pointer over the element tree: a step is a child element's position among its parent's child elements, from 0, and a last step `@name` names an attribute as written; `""` is the root element. A write replaces the bytes inside an attribute's quotes or between a leaf's tags.
+// The XML stenographer, over UTF-8 XML 1.0 with namespaces, a BOM allowed: what an IDS file is written in. A path is a JSON Pointer over the element tree: a step is a child element's position among its parent's child elements, from 0, and a last step `@name` names an attribute as written; `""` is the root element. A write replaces the bytes inside an attribute's quotes or between a leaf's tags.
 // Beside it `root`, the reading; `make`, a new document from plain data; and `insert`, elements put into one. The three that write spell the data, read that piece alone as it will be read in its place, and splice.
 // ponytail: UTF-8 only, no DTD, only the five predefined entities.
 
@@ -289,7 +289,7 @@ export function xmlWriter({ claims = (location) => /\.(xml|ids)$/i.test(location
       let top;
       try { top = root(bytes); } catch (e) { return refuse('open-unreadable', e.message); }
       const eol = lineEnd(bytes);
-      // ponytail: a position names an element while a session lasts; `shifted`, or a key, is the next version, as step says of instance numbers.
+      // ponytail: a position names an element only until elements are put in or taken out; `shifted` would say so, or a key would outlast it.
       const node = (path) => {
         if (!pointer(path)) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
         return find(top, path) ?? refuse('edit-target-absent', `no element or attribute at ${JSON.stringify(path)}`);

@@ -39,7 +39,7 @@ export function list(el, md, ctx) {
     if (i + 1 < items.length) out += !turned ? gap : loose ? (/\n[ \t\r]*\n/.test(gap) ? gap : gap.replace('\n', '\n\n')) : gap.replace(/\n[ \t\r]*(?=\n)/g, '');
   }
   // Read back as a whole: a gap inside an item can keep a list loose that was turned tight, and one item cannot be loose at all.
-  // ponytail: such a list changes lane; removing the blank lines between an item's own blocks would keep it Markdown.
+  // ponytail: such a list becomes raw HTML; removing the blank lines between an item's own blocks would keep it Markdown.
   const { dom } = readBack(out, ctx);
   return dom && bare(dom).isEqualNode(bare(el)) ? out : null;
 }

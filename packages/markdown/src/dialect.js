@@ -1,4 +1,4 @@
-// BelType's notations on the plain parse: `==mark==` and `=k=mark==` (core's remark-flexible-markers 1.3.5), `~sub~` and `^sup^` (core's remark-supersub 1.0.0), found where core finds them, in text values, and placed in the bytes through each text node's map from its value to its bytes; and their stenographers, which ./write.js asks first.
+// BelType's notations on the plain parse: `==mark==` and `=k=mark==` (remark-flexible-markers 1.3.5), `~sub~` and `^sup^` (remark-supersub 1.0.0), found where BelType's package `core`, which uses those two plugins, finds them, in text values, and placed in the bytes through each text node's map from its value to its bytes; and their stenographers, which ./write.js asks first.
 import { decodeString } from 'micromark-util-decode-string';
 import { inline, fresh, span, start, end } from './write.js';
 
@@ -33,7 +33,7 @@ function walk(parent, f) {
 }
 
 /**
- * Finds the notations in a tree of the plain parse, in place: each becomes an mdast node of its own (`mark`, `subscript`, `superscript`) whose `data.hName` mdast-util-to-hast reads, positioned in `text`. Marks are found as core finds them, in one text node or from an opening in one text node to a closing in a later sibling (across emphasis, code, links); an empty mark (`====`) is left as text. They are found in values, as core finds them, so an escaped delimiter is a delimiter (`\^2\^` is a superscript in core too): what this package reads is what core renders, and typed text holding a pair of delimiters, which no escape can keep text, reads back as the notation and refuses (the paragraph changes lane). Like core, a text node with an odd number of carets (or tildes) holds no superscript (subscript).
+ * Finds the notations in a tree of the plain parse, in place: each becomes an mdast node of its own (`mark`, `subscript`, `superscript`) whose `data.hName` mdast-util-to-hast reads, positioned in `text`. Marks are found as core finds them, in one text node or from an opening in one text node to a closing in a later sibling (across emphasis, code, links); an empty mark (`====`) is left as text. They are found in values, as core finds them, so an escaped delimiter is a delimiter (`\^2\^` is a superscript in core too): what this package reads is what core renders, and typed text holding a pair of delimiters, which no escape can keep text, reads back as the notation and refuses (the paragraph is written as raw HTML). Like core, a text node with an odd number of carets (or tildes) holds no superscript (subscript).
  * @param {object} tree the plain parse's mdast
  * @param {string} text the text it was parsed from
  * @param {import('./parse.js').Markdown} markdown `mark: false` and `supersub: false` switch them off

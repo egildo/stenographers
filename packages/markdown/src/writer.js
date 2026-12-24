@@ -6,10 +6,10 @@ import { start, end } from './write.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-// The mdast nodes that are the gaps' bytes, not blocks: nothing in the value stands for them (a comment between blocks is the gap's, as it is the file's, the studio's src/markdown/file.js).
+// The mdast nodes that are the gaps' bytes, not blocks: nothing in the value stands for them (a comment between blocks is the gap's).
 const GAPS = new Set(['definition', 'footnoteDefinition', 'yaml']);
 const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
-// A wrapper's lines: raw HTML that only opens an element, or only closes one (`<main class="x">` … `</main>`, BelType's counters reset on such a wrapper). The blocks between are the file's, and the lines are the gap's, as a comment is: never a block of a run, never written.
+// A wrapper's lines: raw HTML that only opens an element, or only closes one (`<main class="x">` … `</main>`). The blocks between are the file's, and the lines are the gap's, as a comment is: never a block of a run, never written.
 const wrapperLine = (v) => { const m = /^\s*<(\/?)([A-Za-z][\w:-]*)\b[^>]*?(\/?)>\s*$/.exec(v); return !!m && !m[3] && (m[1] === '/' || !VOID.test(m[2])); };
 const gap = (n) => GAPS.has(n.type) || (n.type === 'html' && (/^\s*<!--[\s\S]*?-->\s*$/.test(n.value) || wrapperLine(n.value)));
 
@@ -18,7 +18,7 @@ const plain = (node) => ('value' in node && typeof node.value === 'string' ? nod
 export const step = (text) => text.replace(/\s+/g, ' ').trim().replace(/~/g, '~0').replace(/\//g, '~1');
 
 /**
- * The runs of a Markdown text, by path, in order: the preamble (after any frontmatter) and each top-level heading's run. Nesting follows the ranks as BelType's sectioning reads them: a heading is the child of the nearest earlier heading of a lower rank.
+ * The runs of a Markdown text, by path, in order: the preamble (after any frontmatter) and each top-level heading's run. Nesting follows the ranks: a heading is the child of the nearest earlier heading of a lower rank.
  * @returns {{ runs: Map<string, { from: number, to: number, blocks: object[] }>, siblings: Map<string, number> }} the runs, and how many siblings share each parent and text (for `shifted`)
  */
 export function outline(tree, text) {
@@ -48,7 +48,7 @@ function elementOf(html) {
 }
 
 /**
- * A run's new bytes over its old: the one function the file (the studio's src/markdown/file.js, against its base) and Provenance's writer (against whatever version it opened) both write with, so a preview is the file's working text. Each entry of the value is a block: its HTML, the bytes it had at the base the value was made against (null for a block that had none), whether it is that block unchanged, the bytes it had in the working text before this change (`prior`, null for none), and whether those stand as they are (`keep`: the block did not change since, or they are what the Markdown pane typed). A block finds its old block by its base bytes, in order; one whose bytes are not in this version of the run (the disk changed it) takes the next unpaired old block of its kind; a block with no bytes is new. A block that keeps its prior bytes is written as them; a changed one is written by its stenographer over its prior bytes, or over its old block's.
+ * A run's new bytes over its old. The writer below calls it against the version it opened, and an editor may call it against its working text, so that a preview shows what a save would write. Each entry of the value is a block: its HTML, the bytes it had at the base the value was made against (null for a block that had none), whether it is that block unchanged, the bytes it had in the working text before this change (`prior`, null for none), and whether those stand as they are (`keep`: the block did not change since, or somebody typed them as Markdown). A block finds its old block by its base bytes, in order; one whose bytes are not in this version of the run (the disk changed it) takes the next unpaired old block of its kind; a block with no bytes is new. A block that keeps its prior bytes is written as them; a changed one is written by its stenographer over its prior bytes, or over its old block's.
  * @param {string} text the file's text
  * @param {{ from: number, to: number, blocks: object[], heading?: boolean }} run the run in it, from `outline` (`heading`: a section's run, not the preamble)
  * @param {[string, string | null, boolean, (string | null)?, boolean?][]} value

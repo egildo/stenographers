@@ -1,4 +1,4 @@
-// The figure, core's rule: a paragraph whose only meaningful child is an image with a title is a `figure` holding the image, its title taken off, and a `figcaption` of the title, a trailing `{#id}` the figure's id and no part of the caption. `figures` marks the paragraph for mdast-util-to-hast and leaves its children where they are, so the figure's stenographer writes over the paragraph's own bytes: the alternative text, the source, the caption and the id each rewritten alone.
+// The figure, by the rule of BelType's package `core`: a paragraph whose only meaningful child is an image with a title is a `figure` holding the image, its title taken off, and a `figcaption` of the title, a trailing `{#id}` the figure's id and no part of the caption. `figures` marks the paragraph for mdast-util-to-hast and leaves its children where they are, so the figure's stenographer writes over the paragraph's own bytes: the alternative text, the source, the caption and the id each rewritten alone.
 import { toHast } from 'mdast-util-to-hast';
 import { checked, span, start, end, sliceOf } from './write.js';
 import { domOf } from './html.js';
@@ -40,7 +40,7 @@ export const escAlt = (s) => s.replace(/[\\[\]]/g, '\\$&');
 const dest = (s) => s.replace(/\s/g, encodeURIComponent).replace(/[()\\]/g, '\\$&');
 
 /**
- * A figure's bytes over the paragraph it was read from, or null (the lane change).
+ * A figure's bytes over the paragraph it was read from, or null, for its parent to write.
  * @param {Element} el the figure as the HTML it means
  * @param {object} md the paragraph's mdast
  * @param {object} ctx the stenographers' context (./write.js)

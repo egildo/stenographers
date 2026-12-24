@@ -1,4 +1,4 @@
-// The directive: core's rule (BelType's packages/core/src/plugins/directives.js) and the container's stenographer. `directives` marks each container and leaf directive of a tree of the plain parse, in place, with the element core gives it: a built-in's or a binding's tag and class, any other name a `div` (a leaf a `span`) of class `directive directive-name`, the author's attributes over the class. A binding's container takes its `title` attribute, or the binding's default title, as a first paragraph of class `directive-title`. The container is written over its own bytes: its opening line keeps what did not change of its label, its title and its attributes, its closing fence stays, and what is between them is a flow (./flow.js). The result is read back and must mean the element, or the directive refuses; an unclosed one refuses.
+// The directive: the rule of BelType's package `core` (its plugins/directives.js) and the container's stenographer. `directives` marks each container and leaf directive of a tree of the plain parse, in place, with the element core gives it: a built-in's or a binding's tag and class, any other name a `div` (a leaf a `span`) of class `directive directive-name`, the author's attributes over the class. A binding's container takes its `title` attribute, or the binding's default title, as a first paragraph of class `directive-title`. The container is written over its own bytes: its opening line keeps what did not change of its label, its title and its attributes, its closing fence stays, and what is between them is a flow (./flow.js). The result is read back and must mean the element, or the directive refuses; an unclosed one refuses.
 import { isBlock, span, start, end, inline, readBack } from './write.js';
 import { means, bare } from './html.js';
 import { flowOver } from './flow.js';
@@ -15,7 +15,7 @@ export const BUILT_IN = {
 /**
  * Marks each container and leaf directive of a tree, in place, with the element core gives it.
  * @param {object} tree the plain parse's mdast
- * @param {Record<string, { tag?: string, className?: string, defaultTitle?: string }>} [bound] the venue's `directives:` bindings, over the built-ins (a binding's `render` hook is not run here)
+ * @param {Record<string, { tag?: string, className?: string, defaultTitle?: string }>} [bound] the caller's directives, over the built-ins (a BelType binding's `render` hook is not run here)
  */
 export function directives(tree, bound = {}) {
   const table = { ...BUILT_IN, ...bound };
@@ -97,7 +97,7 @@ function reattribute(head, after, had, want) {
 }
 
 /**
- * A directive container's bytes over its old slice, or null (the lane change).
+ * A directive container's bytes over its old slice, or null, for its parent to write.
  * @param {Element} el the directive as the HTML it means
  * @param {object} md the containerDirective's mdast
  * @param {object} ctx the stenographers' context (./write.js)

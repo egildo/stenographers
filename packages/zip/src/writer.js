@@ -1,4 +1,4 @@
-// A zip read, `archive` and `content`, and a zip packed, `pack`. It is read from its central directory, each entry checked against its local header, and an entry's bytes against their CRC-32. No writer by shape: the directory at the end of a zip repeats every entry's checksum, sizes and offset, so any two edits of one would overlap. `pack` keeps the promise a zip can hold, an entry nobody edited is copied as it stands.
+// A zip read, `archive` and `content`, and a zip packed, `pack`. It is read from its central directory, each entry checked against its local header, and an entry's bytes against their CRC-32. No stenographer: the directory at the end of a zip repeats every entry's checksum, sizes and offset, so any two edits of one would overlap. `pack` keeps the promise a zip can hold, an entry nobody edited is copied as it stands.
 // ponytail: no zip64, no encryption, methods 0 and 8 only; each is refused, never misread, and never written. `pack` holds every entry and the zip it writes in memory at once, bounded by its `limit`; a stream out when a zip outgrows memory.
 
 const MiB = 2 ** 20;

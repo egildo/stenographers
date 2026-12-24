@@ -1,4 +1,4 @@
-// The CSV stenographer: a header record and data records (RFC 4180), read and spelt as text. A row is named by its cell in the key column and a cell by its column's header, so nothing along a path is a position. An edit is written over the old text, and `splice` alone counts its bytes.
+// The CSV stenographer: a header record and data records (RFC 4180), read and spelt as text. A row is named by its cell in the key column and a cell by its column's header, so nothing along a path is a position. An edit is written over the old text, and `byte` turns its offsets into the file's.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // a byte order mark stays in the text, where it counts its own 3 bytes

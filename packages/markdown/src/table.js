@@ -36,7 +36,7 @@ function cellBytes(td, old, ctx) {
 }
 
 /**
- * A table's bytes over its old slice, or null (the lane change).
+ * A table's bytes over its old slice, or null, for its parent to write.
  * @param {Element} el the table as the HTML it means
  * @param {object} md the table's mdast
  * @param {object} ctx the stenographers' context (./write.js)

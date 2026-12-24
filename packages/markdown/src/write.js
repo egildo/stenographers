@@ -1,4 +1,4 @@
-// The stenographers' write: a node's new bytes over its old ones, in the author's style. A stenographer reads a node as the HTML it means, never by an editor's type name, and its old slice parsed alone with the file's definitions. Every node that still means what its old bytes meant keeps them; only typed text is escaped, and only for what it could be misread as. A stenographer that cannot write its node answers null and its parent writes it, at the last as raw HTML (the lane change).
+// The stenographers' write: a node's new bytes over its old ones, in the author's style. A stenographer reads a node as the HTML it means, never by an editor's type name, and its old slice parsed alone with the file's definitions. Every node that still means what its old bytes meant keeps them; only typed text is escaped, and only for what it could be misread as. A stenographer that cannot write its node answers null and its parent writes it, at the last as raw HTML.
 import { parseMarkdown } from './parse.js';
 import { domOf, means, bare, uncounted, unbroken } from './html.js';
 import { partners } from './flow.js';
@@ -19,7 +19,7 @@ export const sliceOf = (ctx, n) => span(ctx, start(n), end(n));
 /**
  * A node's new bytes, written over its old slice.
  * @param {Element} el the node as the HTML it means
- * @param {{ text: string, column: number, defs?: string, markdown?: import('./parse.js').Markdown }} old its old slice, the column the slice's first byte stands at in the file (the lines after the first carry the parent's prefix up to it), the file's definitions and footnote definitions as source, the venue's Markdown options
+ * @param {{ text: string, column: number, defs?: string, markdown?: import('./parse.js').Markdown }} old its old slice, the column the slice's first byte stands at in the file (the lines after the first carry the parent's prefix up to it), the file's definitions and footnote definitions as source, the Markdown options
  * @param {{ force?: boolean }} [opts] `force`: no node keeps its bytes for meaning what they meant, every one is written from its style (the identity check's mode)
  * @returns {string | null} null when the node refuses, for its parent to write
  */
@@ -53,7 +53,7 @@ const plainEdge = (n, sib, re) => (sib ? sib.nodeType === 3 && re.test(sib.data)
 const edge = (n) => plainEdge(n, n.previousSibling, /[\s\p{P}\p{S}]$/u) && plainEdge(n, n.nextSibling, /^[\s\p{P}\p{S}]/u);
 const mark = (n, kind, ctx) => (ctx?.marks?.[kind] === '_' && edge(n) ? '_' : '*');
 
-// The parent's prefix on each line after the first (the indent of a list item's content), taken off so the node is written at column 0 and put back after; from a list's item that stands further left on, only what that item stands behind. ponytail: spaces only: a block indented by tabs is written over as if it stood at the margin, and changes lane where that does not read back.
+// The parent's prefix on each line after the first (the indent of a list item's content), taken off so the node is written at column 0 and put back after; from a list's item that stands further left on, only what that item stands behind. ponytail: spaces only: a block indented by tabs is written over as if it stood at the margin, and becomes raw HTML where that does not read back.
 function dedent(text, column) {
   const lines = text.split('\n');
   const prefixes = [''];
@@ -96,7 +96,7 @@ function block(el, md, ctx) {
   const container = tag === 'table' && md.type === 'table' ? table : tag === 'blockquote' && md.type === 'blockquote' ? quote : md.type === 'containerDirective' ? directive : null;
   const written = container?.(el, md, ctx);
   if (written != null) return written;
-  // A node no stenographer of this lane writes keeps its bytes while it means them, and refuses once it does not.
+  // A node no stenographer writes keeps its bytes while it means them, and refuses once it does not.
   return means(el, md) ? sliceOf(ctx, md) : null;
 }
 
@@ -253,7 +253,7 @@ const opener = (t) => t.replace(/^( {0,3})([#>+-])/, '$1\\$2').replace(/^( {0,3}
 const STOCK = { p: 'x', h1: '# x', h2: '# x', h3: '# x', h4: '# x', h5: '# x', h6: '# x', ul: '- x', ol: '1. x', blockquote: '> x', pre: '```\nx\n```', hr: '***' };
 export const stocked = (el, ctx) => (STOCK[el.localName] ? writeNode(el, { text: STOCK[el.localName], column: 0, defs: ctx.defs, markdown: ctx.markdown }, ctx) : null);
 
-/** A block as raw HTML, the lane change: a blank line in it, which would end it, is written as a character reference, but in an element Markdown reads up to its closing tag. */
+/** A block as raw HTML: a blank line in it, which would end it, is written as a character reference, but in an element Markdown reads up to its closing tag. */
 export const raw = (el) => (el.nodeType === 8 ? `<!--${el.data}-->` : /^(pre|script|style|textarea)$/.test(el.localName) ? el.outerHTML : el.outerHTML.replace(/\n(?=[ \t\r]*\n)/g, '&#10;'));
 
 /**
@@ -263,7 +263,7 @@ export const raw = (el) => (el.nodeType === 8 ? `<!--${el.data}-->` : /^(pre|scr
  */
 export const writeFresh = (el, file = {}) => stocked(el, file) ?? raw(el);
 
-/** An inline node written with no old bytes to keep: Markdown's own syntax where it has one, raw HTML where it has none (the lane change). */
+/** An inline node written with no old bytes to keep: Markdown's own syntax where it has one, raw HTML where it has none. */
 export function fresh(n, ctx) {
   if (n.nodeType === 3) return escape(n.data, false);
   if (n.nodeType !== 1) return '';

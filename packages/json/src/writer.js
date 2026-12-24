@@ -1,4 +1,4 @@
-// Provenance's JSON writer, by shape (nothing here imports Provenance). The file is JSON (RFC 8259) in UTF-8, and comments and trailing commas are read too, as in a `tsconfig.json`; none is ever written, but a trailing comma already there is kept up. A path is a JSON Pointer as RFC 6901 has it. A value is a scalar, an array or a Map; an integer past the safe range is a bigint.
+// The JSON stenographer. The file is JSON (RFC 8259) in UTF-8, and comments and trailing commas are read too, as in a `tsconfig.json`; none is ever written, but a trailing comma already there is kept up. A path is a JSON Pointer as RFC 6901 has it. A value is a scalar, an array or a Map; an integer past the safe range is a bigint.
 // The platform's `JSON.parse` judges the text, and the scan after it only finds places. An edit is proved on the smallest piece it can break, the value written or the container an entry joins or leaves: JSON's grammar has no context, so a value put in the place of a value changes the reading of nothing around it.
 
 const encoder = new TextEncoder();

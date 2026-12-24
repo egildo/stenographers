@@ -1,5 +1,4 @@
-// The stenographer contract's types, its shared refusal codes and its path syntax (spec.md). Types and three small
-// functions only: no node: import, so a consumer that accepts writers (Provenance, a browser) can depend on it.
+// The stenographer contract's types, its shared refusal codes and its path syntax (spec.md). No node: import, so that a program that only calls writers, a browser's too, can depend on it.
 
 /** The value an edit sets: a scalar, a sequence or a mapping (a `Map` of string keys), nested. A plain object is not one. */
 export type EditData = string | number | bigint | boolean | null | readonly EditData[] | ReadonlyMap<string, EditData>;

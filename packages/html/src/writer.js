@@ -4,7 +4,7 @@ import { defaultTreeAdapter, parse, parseFragment, serialize, serializeOuter } f
 const encoder = new TextEncoder();
 // A byte order mark stays in the text, where it counts its own three bytes.
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-// The elements that are a gap's bytes, not blocks: a reader that keeps the text holds none of them (the studio's frame seats a `<style>` itself).
+// The elements that are a gap's bytes, not blocks: they draw nothing a reader edits.
 const GAPS = new Set(['script', 'style', 'template']);
 const isBlock = (n) => n.tagName && !GAPS.has(n.tagName);
 const ink = (n) => n.nodeName === '#text' && /\S/.test(n.value);

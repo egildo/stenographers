@@ -5,7 +5,7 @@ import { bare } from './html.js';
 import { flowOver } from './flow.js';
 
 /**
- * A blockquote's bytes over its old slice, or null (the lane change).
+ * A blockquote's bytes over its old slice, or null, for its parent to write.
  * @param {Element} el the quote as the HTML it means
  * @param {object} md the blockquote's mdast
  * @param {object} ctx the stenographers' context (./write.js)

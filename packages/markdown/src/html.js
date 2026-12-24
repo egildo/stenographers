@@ -1,4 +1,4 @@
-// What a piece of Markdown means in HTML: mdast-util-to-hast's translation (the one remark-rehype makes in BelType's belt), written as markup and parsed by the browser, so raw HTML split across several mdast nodes (`<span>`, text, `</span>`) becomes the one element it is.
+// What a piece of Markdown means in HTML: mdast-util-to-hast's translation (the one remark-rehype makes), written as markup and parsed by the browser, so raw HTML split across several mdast nodes (`<span>`, text, `</span>`) becomes the one element it is.
 import { toHast, defaultHandlers } from 'mdast-util-to-hast';
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
@@ -19,7 +19,7 @@ export function htmlOf(node) {
   return VOID.has(node.tagName) ? `<${node.tagName}${attrs}>` : `<${node.tagName}${attrs}>${inner}</${node.tagName}>`;
 }
 
-// A container directive as to-hast draws an unknown node (its element from `data`, its children), with core's title paragraph first when ./directive.js found one.
+// A container directive as to-hast draws an unknown node (its element from `data`, its children), with its title's paragraph first when ./directive.js found one.
 function containerDirective(state, node) {
   const children = state.all(node);
   if (node.data?.directiveTitle != null) children.unshift({ type: 'element', tagName: 'p', properties: { className: ['directive-title'] }, children: [{ type: 'text', value: node.data.directiveTitle }] });
