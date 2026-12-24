@@ -185,6 +185,9 @@ test('a lone surrogate is refused, in a block and in a data block', () => {
   const { set } = page('<body><p>1</p><script id="d" type="application/json">1</script></body>');
   assert.equal(set('', [['<p>\ud83d</p>', '<p>1</p>', false]]).code, 'edit-unrepresentable');
   assert.equal(set('/d', '"\ud83d"').code, 'edit-unrepresentable');
+  // Two low halves side by side, which parse5 throws at.
+  assert.equal(set('', [['<p>\ude00\ude00</p>', null, false]]).code, 'edit-unrepresentable');
+  assert.equal(set('/d', '"\ude00\ude00"').code, 'edit-unrepresentable');
   assert.match(set('/d', '"\ud83d\ude00"'), /"\u{1f600}"<\/script>/u);
 });
 

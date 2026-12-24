@@ -129,7 +129,7 @@ export function htmlWriter({ claims = (location) => /\.html?$/i.test(location) }
       try { text = decoder.decode(bytes); } catch { return refuse('open-unreadable', 'the file is not UTF-8'); }
       const runs = outline(text);
       const byte = (i) => encoder.encode(text.slice(0, i)).length;
-      const splice = (run, out) => (out.isWellFormed() ? { ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(out) } } : refuse('edit-unrepresentable', 'half a surrogate pair has no UTF-8'));
+      const splice = (run, out) => ({ ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(out) } });
       const find = (path) => {
         if (!pointer(path)) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
         return runs.get(path) ?? refuse('edit-target-absent', `no container at ${JSON.stringify(path)}`);
@@ -143,6 +143,8 @@ export function htmlWriter({ claims = (location) => /\.html?$/i.test(location) }
           if (!isEditData(value)) throw new TypeError('a value is EditData: a scalar, an array or a Map, never a plain object');
           const run = find(path);
           if (run.ok === false) return run;
+          // Before the parser sees it: parse5 throws at some.
+          if ([value].flat(2).some((s) => typeof s === 'string' && !s.isWellFormed())) return refuse('edit-unrepresentable', 'the value holds a lone surrogate, which UTF-8 does not write');
           if (run.tag === 'script') {
             if (typeof value !== 'string') return refuse('edit-unrepresentable', 'the value of a data block is its text, a string');
             // Where a script ends depends on its own text alone, so the one tag is read back and not the page.
