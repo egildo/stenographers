@@ -1,14 +1,42 @@
 # @stenographers/express
 
-Read an EXPRESS schema into plain data, and answer what every caller asks of it. EXPRESS is ISO 10303-11, the language
-a STEP schema is written in: buildingSMART publishes each IFC version as one `.exp` file. What a STEP file holds at
-the fifth place of an `IFCWALL`, whether an `IFCWALLSTANDARDCASE` is an `IfcProduct`, what an `IfcPositiveLengthMeasure`
-finally is: the schema says, and this member reads it once, so no caller derives it again, or wrongly.
+**Read an EXPRESS schema, such as IFC's, into plain data, and write an edited name back over its old bytes.**
 
-It writes one thing, a name, over its old bytes: an entity's own explicit attribute, or an enumeration's item.
+EXPRESS (ISO 10303-11) is the language that says what a STEP file may hold. buildingSMART publishes each version of IFC, the format of building models, as one `.exp` file of it. This is `house.exp`, a small one:
 
-The member ships no schema. buildingSMART's files keep their copyright in their own header; a caller reads them where
-they lie.
+```express
+SCHEMA HOUSE;
+
+TYPE LengthMeasure = REAL; END_TYPE;
+TYPE PositiveLength = LengthMeasure; WHERE Positive : SELF > 0.; END_TYPE;
+TYPE SwingEnum = ENUMERATION OF (LEFT, RIGHT, NOTDEFINED); END_TYPE;
+
+ENTITY Element ABSTRACT SUPERTYPE OF (ONEOF (Wall, Door));
+  Name : OPTIONAL STRING;
+END_ENTITY;
+
+ENTITY Wall SUBTYPE OF (Element);
+END_ENTITY;
+
+ENTITY Door SUBTYPE OF (Element);
+  Height : PositiveLength;
+  Swing : SwingEnum;   -- seen from outside
+END_ENTITY;
+
+END_SCHEMA;
+```
+
+A STEP file writes a door as `#7=DOOR('Front',2100.,.LEFT.);`, and only the schema knows what the second value is:
+
+```js
+attributes(house, 'DOOR').map((a) => a.name);
+```
+
+```output
+[ 'Name', 'Height', 'Swing' ]
+```
+
+The inherited attribute comes first, as it does in the file.
 
 ## Install
 
@@ -16,146 +44,120 @@ they lie.
 npm install @stenographers/express
 ```
 
-## What it is made of
+Node 22 or later. The module imports nothing, so a browser loads it as it is. It ships no schema: buildingSMART publishes IFC's, under a copyright of its own.
 
-One entry, `@stenographers/express/writer`. It imports nothing, so a page maps one file.
-
-- `schema(bytes)`: the schema, as plain data (below): the reading the writer itself uses. It throws a SyntaxError on
-  bytes it does not read.
-- `attributes(s, entity)`: the entity's explicit attributes in STEP physical-file order, its supertypes' first, from
-  the root down, then its own. Each `{ name, entity, optional, type, derived }`: `entity` declares it, and `derived`
-  is true at a place a subtype redeclares as derived (`SELF\IfcX.Attr` under `DERIVE`), which still stands in a STEP
-  file and holds `*`. An explicit attribute redeclared explicit keeps its place, with the redeclaration's type and
-  OPTIONAL. `SELF\X.a` redeclares the `a` that X declares or inherits, so two supertypes may each give an `a`.
-- `supertypes(s, entity)`: its supertypes, nearest first: its direct ones, then theirs. `isKindOf(s, entity, of)`: whether it is `of` or one of its
-  subtypes. `subtypes(s, entity)`: its direct subtypes, or with `{ all: true }` every one below it, in the file's order.
-- `resolve(s, type)`: what a type finally is, through its chain of defined types: an enumeration with its `items`, a
-  select with its `members` and, `flat`, every member of the selects inside it, an `entity`, or the simple type or
-  aggregate at the bottom, each with the `chain` of defined types walked through. `type` is a name, or a type as data
-  as `attributes` gives one: a named type is resolved by its name, a simple type or an aggregate answers itself.
-- `expressWriter({ claims })`: Provenance's EXPRESS writer, by shape (`claims`, `open` giving `locate` and `write`).
-  No features. `claims` answers for `.exp` unless given.
-
-Every lookup takes a name in any case, as EXPRESS does: `IFCWALL`, as a STEP file writes it, finds `IfcWall`. Every
-answer gives names as the schema writes them. A name that is not declared answers `undefined`.
-
-The schema and every answer are frozen: an answer shares objects with the schema, so a caller who changed one would
-change it for every other. Each answer is worked out once a schema and a question and given again, so a caller may
-ask per instance: 100,000 `resolve(ifc4, 'IfcValue')` take about 12 ms, 100,000 `attributes(ifc4, 'IFCWALL')` about
-9 ms. The schema's Maps are not frozen by JavaScript; they are the caller's to leave alone.
+## Quick start
 
 ```js
-import { schema, attributes, isKindOf, resolve } from '@stenographers/express/writer';
-const ifc4 = schema(bytes); // IFC4_ADD2_TC1.exp
-attributes(ifc4, 'IFCWALL').map((a) => a.name);
-// ['GlobalId', 'OwnerHistory', 'Name', 'Description', 'ObjectType', 'ObjectPlacement', 'Representation', 'Tag', 'PredefinedType']
-attributes(ifc4, 'IFCSIUNIT')[0]; // { name: 'Dimensions', entity: 'IfcNamedUnit', optional: false, type: { kind: 'named', name: 'IfcDimensionalExponents' }, derived: true }
-isKindOf(ifc4, 'IFCWALLSTANDARDCASE', 'IfcProduct'); // true
-resolve(ifc4, 'IfcPositiveLengthMeasure'); // { kind: 'simple', name: 'REAL', chain: ['IfcPositiveLengthMeasure', 'IfcLengthMeasure'] }
-resolve(ifc4, 'IfcWallTypeEnum').items; // ['MOVABLE', 'PARAPET', …, 'USERDEFINED', 'NOTDEFINED']
-resolve(ifc4, attributes(ifc4, 'IFCWALL').at(-1).type).name; // 'IfcWallTypeEnum': a type as data, as attributes gives it
+import { readFileSync } from 'node:fs';
+import { attributes, isKindOf, resolve, schema } from '@stenographers/express/writer';
+
+const house = schema(readFileSync('house.exp'));
+console.log(attributes(house, 'DOOR').map((a) => a.name));
+console.log(isKindOf(house, 'DOOR', 'Element'));
+console.log(resolve(house, 'PositiveLength'));
+console.log(resolve(house, attributes(house, 'DOOR')[2].type).items);
 ```
 
-**The schema.** `{ name, from, to, entities, types }`. `entities` and `types` are Maps in the file's order, keyed by
-the name in capitals; each declaration holds its name as written.
+```output
+[ 'Name', 'Height', 'Swing' ]
+true
+{
+  kind: 'simple',
+  name: 'REAL',
+  chain: [ 'PositiveLength', 'LengthMeasure' ]
+}
+[ 'LEFT', 'RIGHT', 'NOTDEFINED' ]
+```
 
-| Declaration | Data |
+## The questions
+
+| Call | Answers |
 | --- | --- |
-| `ENTITY` | `{ name, from, to, abstract, supertypes, attributes, derived, inverse, unique, where }` |
-| an explicit attribute | `{ name, from, to, optional, type, redeclares }` |
-| a `DERIVE` attribute | `{ name, from, to, type, redeclares }`: its formula is stepped over |
-| an `INVERSE` attribute | `{ name, from, to, aggregate, bounds, entity, attribute, redeclares }`, `aggregate` `'set'`, `'bag'` or null |
-| `UNIQUE`, `WHERE` | the rules' labels in order, null for a rule with none: their bodies are stepped over |
-| `TYPE … = ENUMERATION OF` | `{ name, from, to, kind: 'enumeration', items, where }`, each item `{ name, from, to }` |
-| `TYPE … = SELECT` | `{ name, from, to, kind: 'select', members, where }`, members by name |
-| any other `TYPE` | `{ name, from, to, kind: 'defined', underlying, where }` |
+| `schema(bytes)` | the schema as plain data, described below. Throws a `SyntaxError` on a file it does not read |
+| `attributes(s, entity)` | what a STEP file writes for the entity, in its order: supertypes' attributes first, then its own. Each is `{ name, entity, optional, type, derived }`, where `entity` is the one that declares it |
+| `supertypes(s, entity)` | the names of its supertypes, nearest first |
+| `subtypes(s, entity)` | the names of its direct subtypes. With `{ all: true }`, every one below it |
+| `isKindOf(s, entity, of)` | whether it is `of` or one of its subtypes |
+| `resolve(s, type)` | what a type is in the end, a name or a type as data: a simple type, an aggregate, an entity, an enumeration with its `items`, or a select with its `members` and all of them `flat`. `chain` lists the types walked through |
 
-`redeclares` is null, or `{ entity, attribute }` for an attribute written `SELF\IfcX.Attr`. A name list (`a, b :
-REAL;`) is one attribute per name.
+- A name is found in any case, as EXPRESS asks: `IFCWALL` finds `IfcWall`. A name that is not declared answers `undefined`.
+- An attribute with `derived` true still has its place in a STEP file, which holds `*` there.
+- Answers are frozen and kept, so asking again for every instance of a model costs little.
 
-A type, wherever one stands, is data:
+## The schema as data
+
+`schema` gives `{ name, from, to, entities, types }`. The two Maps are keyed by the name in capitals, in the file's order, and every declaration has its `name`, `from` and `to`.
+
+| Declaration | Also has |
+| --- | --- |
+| an entity | `abstract`, `supertypes`, `attributes`, `derived`, `inverse`, `unique` and `where` |
+| its explicit attribute | `optional`, `type` and `redeclares` |
+| its derived attribute | `type` and `redeclares` |
+| its inverse attribute | `aggregate`, `bounds`, `entity`, `attribute` and `redeclares` |
+| an enumeration | `kind: 'enumeration'`, `items` and `where` |
+| a select | `kind: 'select'`, `members` and `where` |
+| any other type | `kind: 'defined'`, `underlying` and `where` |
+
+`redeclares` is `null`, or `{ entity, attribute }` for an attribute written `SELF\Element.Name`. `unique` and `where` hold the rules' labels only.
+
+A type is data wherever one stands:
 
 | Written | Read as |
 | --- | --- |
-| `IfcLabel` | `{ kind: 'named', name: 'IfcLabel' }` |
-| `REAL`, `INTEGER`, `NUMBER`, `LOGICAL`, `BOOLEAN` | `{ kind: 'simple', name: 'REAL' }` |
-| `STRING(255) FIXED`, `BINARY(32)`, `REAL(6)` | `{ kind: 'simple', name: 'STRING', width: 255, fixed: true }`, `width: 32`, `precision: 6` |
-| `LIST [1:?] OF UNIQUE IfcX` | `{ kind: 'list', bounds: [1, null], unique: true, optional: false, of: { kind: 'named', name: 'IfcX' } }` |
-| `ARRAY [0:N - 1] OF OPTIONAL …` | `{ kind: 'array', bounds: [0, 'N - 1'], unique: false, optional: true, of: … }` |
-| `SET OF …`, `BAG OF …` | `{ kind: 'set', bounds: null, … }`, `{ kind: 'bag', … }` |
+| `PositiveLength` | `{ kind: 'named', name: 'PositiveLength' }` |
+| `REAL` | `{ kind: 'simple', name: 'REAL' }` |
+| `STRING(255) FIXED` | `{ kind: 'simple', name: 'STRING', width: 255, fixed: true }` |
+| `LIST [1:?] OF UNIQUE Door` | `{ kind: 'list', bounds: [1, null], unique: true, optional: false, of: { kind: 'named', name: 'Door' } }` |
 
-A bound is a number, null for `?`, or the source of any other expression. Aggregates nest.
+`SET`, `BAG` and `ARRAY` read as `LIST` does. A bound is a number, `null` for `?`, or the text of any other expression.
 
-**The file.** One `SCHEMA … END_SCHEMA;`, a version id after its name allowed. Keywords in any case, remarks `(* … *)`
-nested and `--` to the line's end (a CR or an LF), strings `'it''s'` and `"…"`, anywhere between tokens: all of it is read past. The
-bytes are read one character each, so every offset is a byte offset.
+## Writing a name
 
-What is stepped over, never parsed: every expression (a rule's body, a formula, a bound that is not a number, the
-constraint after `SUPERTYPE OF`), and the `FUNCTION`, `PROCEDURE`, `RULE`, `CONSTANT` and `SUBTYPE_CONSTRAINT` blocks,
-nested functions and procedures counted. Their names are not read either.
+```js
+import { readFileSync } from 'node:fs';
+import { expressWriter } from '@stenographers/express/writer';
 
-What the schema names, it declares, or it is refused: every type an attribute, a type or a select names, every
-supertype, the attribute an inverse inverts, the attribute a redeclaration redeclares (`SELF\X.a`: X a supertype, and
-one of X and its supertypes, only one, declaring `a`), no supertype cycle, no cycle of defined types, no name declared
-twice, no attribute declared twice in an entity or inherited already, no item twice in an enumeration. So every
-question above has an answer.
+const { document } = expressWriter().open(readFileSync('house.exp'));
+const { edit } = document.write('/Door/1', 'Opening');
+console.log(edit.start, edit.end, new TextDecoder().decode(edit.bytes));
+console.log(document.write('/Door/1', 'Name'));
+```
 
-A section or an attribute after an entity's `UNIQUE` or `WHERE` rules is refused, never read as a rule: a rule's body
-that starts with `DERIVE`, `INVERSE`, `UNIQUE`, `WHERE`, `OPTIONAL` or a simple or aggregate type, or holds a `:`
-outside brackets (`:=:` and `:<>:` are not one).
+```output
+405 410 Opening
+{
+  ok: false,
+  code: 'edit-read-back',
+  reason: '"/Door/1" would not read back as "Name"'
+}
+```
 
-**Paths.** A JSON Pointer of declaration names as written, and positions.
+The first answer is an edit: the bytes to put in place of `start` to `end` of the file as opened. The second is a refusal, since a door inherits a `Name` already. This shape, the paths (JSON Pointers, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) and the refusal codes are those of every stenographer. [`@stenographers/stenography`](https://codeberg.org/egildo/stenographers/src/branch/main/packages/stenography) explains them once.
 
 | Path | Names |
 | --- | --- |
-| `""` | the schema; located, not written |
-| `/IfcWall` | the declaration, from `ENTITY` or `TYPE` to the `;` after its END; located, not written |
-| `/IfcWall/0` | the entity's first own explicit attribute, its name; a position, from 0 |
-| `/IfcWallTypeEnum/2` | the enumeration's third item, its name |
+| `/Door/0` | the first attribute the entity itself declares, by its name |
+| `/SwingEnum/2` | the third item of an enumeration, by its name |
+| `/Door` and `""` | a declaration and the schema: they can be located, not written |
 
-A derived or inverse attribute has no path, nor a select's member: one names a declaration made elsewhere.
+A path spells the declaration as the file does. The value is a name: a letter, then letters, digits and `_`, and none of the words EXPRESS keeps for itself, such as `LENGTH` or `UNKNOWN`. An attribute that redeclares an inherited one is renamed where it was first declared.
 
-**Values.** A name, a string: a letter, then letters, digits and `_`, and no reserved word of EXPRESS. Writing the
-name already there answers its old bytes. Every write is read again, the whole schema, before it is answered, so a
-name twice in an entity, a name the entity inherits already, an item twice, and an attribute an inverse or a
-redeclaration names are `edit-read-back`.
+**A new name is not carried into rules and formulas**, which the writer does not read. Look for the old one there.
 
-**Refusals.** The shared codes, none of its own. At `open`, `open-unreadable`, with a reason that names the cause and
-its byte: no `SCHEMA` first, a remark or a string left open, a file cut short anywhere before its `END_SCHEMA;`, text
-after it, `USE FROM` and `REFERENCE FROM`, `EXTENSIBLE`, `GENERIC_ENTITY`, `BASED_ON` and `RENAMED`, a word where a
-declaration stands, a reserved word as a name, and a schema that names what it does not declare (above). A path not
-there is `edit-target-absent`; the schema, a declaration, a value that is not a name, and a name that redeclares an
-inherited attribute (rename it where it is declared) are `edit-unrepresentable`.
+## What it does not read
 
-## What it does not do
+- **Expressions.** Rules, formulas, functions, procedures and constants are stepped over.
+- **More than one schema in a file**, or one that takes declarations from another by `USE FROM` or `REFERENCE FROM`.
+- **The second edition's additions**: `EXTENSIBLE`, `GENERIC_ENTITY`, `BASED_ON` and `RENAMED`.
+- **A schema that names what it does not declare**, or declares a name twice.
 
-- **Parse an expression.** Rules, formulas, functions, procedures, global rules and constants are stepped over: a
-  WHERE rule cannot be evaluated here, and a renamed attribute or item is not renamed inside them. Keeping them whole
-  is the caller's. So an attribute of a named type misplaced after the rules, `b : IfcLabel;`, reads as a rule
-  labelled `b` whose body is a name, which EXPRESS allows.
-- **Read more than one schema a file**, or a schema that takes another's declarations (`USE FROM`, `REFERENCE FROM`).
-- **Read EXPRESS edition 2's extensions**: extensible and generic types, `BASED_ON`, `RENAMED`. Each is refused.
-- **Order several supertypes as Part 21 does.** They are taken depth first, left to right, each once; no IFC schema
-  has an entity with two, so it is checked against no file.
-- **Add, remove or retype** a declaration or an attribute, or write anything but a name.
-- **Know IFC.** Nothing here names an IFC entity; a caller picks the schema a file's `FILE_SCHEMA` names.
+Each but the first is refused, with the reason and its byte. Several supertypes are taken in the order written, each once. No IFC schema has an entity with two, so that order is proved on no published file.
 
-## Proved by
+## Status
 
-Two fixtures written by hand: `native.exp`, in the layout buildingSMART writes its schemas in, and `awkward.exp`, with
-what other authors write and EXPRESS allows (lower case, CRLF, nested remarks, a version id, several supertypes, a
-name list, every aggregate nested, explicit and derived redeclarations, unlabelled rules, every block stepped over).
-Each, cut at any byte before its `END_SCHEMA;`, is refused.
+Its tests read the published schemas of IFC2X3 and IFC4 and check, on real IFC files, that every instance has as many attributes as `attributes` lists. The writer passes all seven laws of the stenographers' suite. Before 1.0 a minor version may break something: the [changelog](https://codeberg.org/egildo/stenographers/src/branch/main/packages/express/CHANGELOG.md) lists breaks first.
 
-When buildingSMART's schemas lie beside this repository as `ifc-schema` (or `IFC_SCHEMAS` names a folder of `.exp`
-files), they are read where they lie, never copied: `IFC2X3_TC1.exp` gives 653 entities and 327 types (164
-enumerations, 46 selects, 117 defined), `IFC4_ADD2_TC1.exp` 776 entities and 397 types (207, 60, 130), each in about
-15 ms. Against them, every instance of every IFC file in `ifc-samples` and buildingSMART's IDS test cases (or
-`IFC_SAMPLES`, `IDS_OFFICIAL`) is read with [`@stenographers/step`](../step), the schema chosen by the file's
-`FILE_SCHEMA`: 380 files and 2,971,506 instances, each with as many attributes as the schema's physical order counts
-for its class and every `*` (1,137 of them) at a derived place. One file breaks the schema, and is named in the test:
-an IDS test case that writes a twelfth `$` after `IFCSPACE`'s eleven. Files of a schema not there (10 of IFC4X3_ADD2)
-and Git LFS pointers (78) are skipped and counted.
+## License
 
-It passes all seven laws of [`@stenographers/stenography`](../stenography/spec.md) 0.4.0 over the fixtures, with no
-law known to fail.
+[MIT](LICENSE)

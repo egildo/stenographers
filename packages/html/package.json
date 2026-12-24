@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/html",
   "version": "0.3.0",
-  "description": "Write an edited HTML document back over the bytes it was read from, at the grain of blocks: a block not edited keeps its bytes, an edited one is written whole. A writer for Provenance, by shape.",
+  "description": "Write the edited blocks of an HTML page back over their old bytes, and touch nothing else.",
   "type": "module",
   "exports": {
     "./writer": "./src/writer.js"

@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/xml",
   "version": "0.3.0",
-  "description": "Write one edited value of an XML file (an attribute's value, an element's text) back over its old bytes, and touch nothing else: escaped in the author's quote and line ending, so an IDS file is edited and stays itself. A writer for Provenance, by shape; and a new document made from plain data, or an element added by one insertion of bytes.",
+  "description": "Write an edited attribute or text of an XML file back over its old bytes, and touch nothing else.",
   "type": "module",
   "exports": {
     "./writer": "./src/writer.js"

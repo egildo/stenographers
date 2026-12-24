@@ -1,8 +1,40 @@
 # @stenographers/html
 
-Write an edited HTML document back over the bytes it was read from, at the grain of blocks. A block not edited keeps
-its bytes; an edited block is written whole, as the HTML the caller gives for it. Writing inside a block, in the
-author's style (attribute order, quotes, white space), is not done yet, and comes without undoing this.
+**Write the edited blocks of an HTML page back over their old bytes, and touch nothing else.**
+
+`page.html`, typed by hand, with a bare attribute, a single quote and an entity:
+
+```html
+<!doctype html>
+<title>Reading room</title>
+<main id="hours">
+  <h1>Hours</h1>
+  <!-- summer hours from June -->
+  <p class=lead>Monday to Friday, 9&ndash;18.</p>
+  <img src=door.jpg alt='The door'>
+</main>
+<script type="application/json" id="data">{"seats": 24}</script>
+```
+
+The page's program gives the blocks of `<main>` back with the paragraph changed:
+
+```js
+document.write('/hours', blocks);
+```
+
+```html
+<!doctype html>
+<title>Reading room</title>
+<main id="hours">
+  <h1>Hours</h1>
+  <!-- summer hours from June -->
+  <p class="lead">Monday to Saturday, 9–18.</p>
+  <img src=door.jpg alt='The door'>
+</main>
+<script type="application/json" id="data">{"seats": 24}</script>
+```
+
+The edited paragraph is written whole, as the program gave it. The heading, the image, the comment and the indents keep their bytes, which a serialiser would have written its own way.
 
 ## Install
 
@@ -10,50 +42,100 @@ author's style (attribute order, quotes, white space), is not done yet, and come
 npm install @stenographers/html
 ```
 
-## What it is made of
+Node 22 or later, or a browser of 2024 or later. Its one dependency is the HTML parser [parse5](https://parse5.js.org).
 
-One entry, `@stenographers/html/writer`:
+## Quick start
 
-- `htmlWriter()`: Provenance's HTML writer, by shape (`claims`, `open` giving `locate` and `write`). Only `set`.
-- `outline(text)`: the document's containers and data blocks by path, each its run's span and its blocks' spans
-  (a data block's `tag` is `script` and its blocks are none), the reading the writer itself uses, so a caller pairs
-  its blocks, or a data block's text, with the same bytes.
-- `means(node)`, `meaningsIn(tag, html)`: what a block means, its HTML as parse5 reads it in its container.
-- `writeRun(text, run, value)`: a run's new bytes over its old.
+```js
+import { readFileSync, writeFileSync } from 'node:fs';
+import { htmlWriter, means, outline } from '@stenographers/html/writer';
 
-**Paths.** A JSON Pointer over the containers. The body is `""`. An element with an `id`, whose own children hold no
-text, whose end tag is written and whose blocks lie in it as the parser reads them, is a container; its step is the
-id, escaped as RFC 6901 escapes a step, under the container it sits in: `/measure`, `/measure/first-room`. So a path
-names a block by its nearest ancestor with an id, and the value says its position there (0km's `proposals/studio.md`,
-"Addresses", settled 2026-11-03).
+const file = readFileSync('page.html');
+const opened = htmlWriter().open(file);
+if (!opened.ok) throw new Error(opened.reason);
+const { document } = opened;
 
-**Values.** A container's run, the bytes between its start tag and its end tag, is its blocks: its child elements, in
-order, each `[html, its bytes at the base or null, unchanged]`. A block finds its old block by those bytes; an
-unchanged one keeps them, whatever HTML the caller reads it as; any other is written as its `html`. A block inserted
-takes its neighbours' indent; a block deleted takes the white space before it. What lies between blocks (white space,
-comments, `<script>`, `<style>`, `<template>`) is the gaps', and stays.
+const text = file.toString();
+const hours = outline(text).get('/hours');
+const blocks = hours.blocks.map(({ from, to, node }) => [means(node), text.slice(from, to), true]);
+blocks[1] = ['<p class="lead">Monday to Saturday, 9–18.</p>', blocks[1][1], false];
 
-**Data blocks.** One gap element has a path of its own: a `<script>` with an `id` whose `type` ends in `json`, HTML's
-data block (`<script type="application/ld+json" id="__beltype-store">`, where BelType's studio keeps a document's
-values). Its path is its id under the container it sits in, like a container's; its value is its text, a string,
-written over the text between its tags, which keep their bytes along with everything around them. It is not one
-of its container's blocks, so writing the container leaves it, and writing it leaves the container's blocks. The
-caller serializes the JSON; text that would end the element early (`</script` inside it) is refused as
-`edit-read-back`, and the JSON way around it is to write `</` as `<\/`, which means the same.
+const answer = document.write('/hours', blocks);
+if (!answer.ok) throw new Error(answer.reason);
 
-**Refusals.** The shared codes. A value whose blocks would not read back as themselves in their container (a
-`<td>` in a body, two paragraphs given as one), or would change what stands outside them (an end tag too many, a
-`<b>` left open), or a data block's text that would not read back whole, is `edit-read-back`.
+const { start, end, bytes } = answer.edit;
+writeFileSync('page.html', Buffer.concat([file.subarray(0, start), bytes, file.subarray(end)]));
+```
+
+An answer is either an edit, the bytes to put in place of `start` to `end` of the file as opened, or a refusal:
+
+```js
+console.log(document.write('/hours', [['<td>Closed</td>', null, false]]));
+```
+
+```output
+{
+  ok: false,
+  code: 'edit-read-back',
+  reason: 'the blocks given for "/hours" do not read back as themselves in a <main>'
+}
+```
+
+This shape, the paths (JSON Pointers, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) and the shared refusal codes are those of every stenographer. [`@stenographers/stenography`](https://codeberg.org/egildo/stenographers/src/branch/main/packages/stenography) explains them once.
+
+## Containers, blocks and gaps
+
+An edit gives the content of a *container*: the body, whose path is `""`, or an element with an `id`, whose step is that id. A container inside another has its step below the other's: `/hours/summer`. An element is a container when
+
+- both its tags are written in the file;
+- no text stands directly inside it;
+- neither it nor an element around it holds running text, as `<p>`, `<h1>` and `<span>` do;
+- its children lie in the file where the parser puts them. A table whose `<tbody>` is left out fails this, since the parser adds one.
+
+Its *blocks* are its child elements. What stands between them is the *gaps*: white space, comments, `<script>`, `<style>` and `<template>`. The writer keeps the gaps by itself.
+
+The writer answers for `.html` and `.htm` files unless `claims` says otherwise.
+
+## The value of a container
+
+It is the list of its blocks, in the order they should have, each an array of three:
+
+| | What | For a new block |
+| --- | --- | --- |
+| first | the block's HTML, exactly one element | the same |
+| second | the bytes the block had when the program read it | `null` |
+| third | whether it is unchanged | `false` |
+
+An unchanged block keeps its bytes, whatever its HTML says. A changed one is written as its HTML. A block left out of the list is deleted with the white space before it, and a new or moved one takes the indent of the others. A comment or a script that an entry holds after its element is written too, and is a gap from then on.
+
+## Data blocks
+
+One gap has a path of its own: a `<script>` with an `id` whose type ends in `json`, such as `/data` above. Its value is its text, a string that the program makes. Write `</` in it as `<\/`, since `</script>` would end the element early and is refused.
+
+## What it refuses
+
+Every code is a shared one. `edit-read-back` is the one to know: the writer reads the page again with the edit in it, and refuses when
+
+- a block does not read as itself in that place, or an entry holds more or less than one element;
+- something outside the container would change, as an unclosed `<b>` would change it. Where that is meant, write the container above.
+
+Pages that leave out end tags meet it oftenest. When a line break follows `</body>` and the last paragraph has no `</p>`, the parser moves that break into the paragraph, so a paragraph added after it or a deletion of it is refused.
 
 ## What it does not do
 
-It holds no document, no file and no editor: which old block a new one stands for is the caller's, by node identity
-in an editor. A changed block is written whole, a list or a header with it. A container whose end tag is implied (an
-`<li id>` closed by the next one) is a block of its parent, and an id repeated under one parent names its first. The
-head is not written. A data block without an id, a `<style>`, a `<template>` and a comment have no path.
+- It edits nothing inside a block: a list or a header without an `id` is written whole.
+- It gives no path to a `<style>`, to a comment or to anything in the `<head>`, a data block included.
+- It names no element by position. Of two elements with one `id` under one parent, the path is the first's.
+- It gives no path to the body when its tags are left out or content follows `</body>`, and none at all in a page nested more than 1,000 deep.
 
-## Proved by
+## The reading underneath
 
-`npm test`: the seven laws of `@stenographers/stenography` over the Quiet Press (the BelType studio's demo), a
-small document with CRLF line ends, a comment, a script, nested containers and an id that needs escaping, and
-BelType's bill specimen with its JSON-LD data block; and `test/writer.test.js`, each edit in exact bytes.
+`outline(text)` gives the containers and data blocks by path, each with its span and its blocks' spans in the text. `means(node)` gives a block's HTML as the parser reads it, and `meaningsIn(tag, html)` the same for a piece of HTML placed in a given element. `writeRun(text, run, value)` is the writing alone, with no reading back, and `step(id)` spells an id as a path's step.
+
+## Status
+
+Passes all seven laws of the stenographers' suite, and its tests check each edit in exact bytes. Before 1.0 a minor version may break something: the [changelog](https://codeberg.org/egildo/stenographers/src/branch/main/packages/html/CHANGELOG.md) lists breaks first.
+
+## License
+
+[MIT](LICENSE)

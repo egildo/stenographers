@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/step",
   "version": "0.3.0",
-  "description": "Write one edited value of a STEP file (ISO 10303-21, the text an IFC file is written in) back over its old bytes, or add or remove one instance whole, and touch nothing else: spelled and placed as IfcOpenShell writes them, so its next save changes no byte. A writer for Provenance, by shape.",
+  "description": "Write an edited value of a STEP file, such as an IFC model, back over its old bytes, and touch nothing else.",
   "type": "module",
   "exports": {
     "./writer": "./src/writer.js"

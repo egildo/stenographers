@@ -1,7 +1,7 @@
 {
   "name": "@stenographers/csv",
   "version": "0.5.0",
-  "description": "Write an edited cell or row of a CSV file back over its old bytes, and touch nothing else: a cell keeps its quotes, a row keeps its order, the file keeps its line ends. A writer for Provenance, by shape.",
+  "description": "Write an edited cell or row of a CSV file back over its old bytes, and touch nothing else.",
   "type": "module",
   "exports": {
     "./writer": "./src/writer.js"
