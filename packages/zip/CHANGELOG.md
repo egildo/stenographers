@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **`pack` copies what it is given before it returns its promise.** A buffer used again while it was compressed gave an entry whose checksum did not match. It holds the entries' bytes twice meanwhile.
+- **U+FEFF first in a name is read as part of it**, as other readers do. It was dropped.
 
 ## 0.3.0 — 2026-12-24
 

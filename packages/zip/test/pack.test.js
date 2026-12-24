@@ -266,3 +266,13 @@ test('what is packed is what was given, whatever becomes of the buffers after', 
   assert.deepEqual(await readBack(await pending), want);
 });
 
+test('U+FEFF is a character of a name, first in it too', async () => {
+  const names = ['\uFEFF', '\uFEFFa.xml', 'a.xml', 'a\uFEFF.xml', '\uFEFF\uFEFFa.xml'];
+  const z = await pack(names.map((name) => ({ name, bytes: bytes('x') })));
+  assert.deepEqual(archive(z).entries.map((e) => e.name), names);
+  if (python) {
+    const file = path.join(tmp, 'mark.zip');
+    fs.writeFileSync(file, z);
+    assert.deepEqual(JSON.parse(execFileSync('python3', ['-I', '-c', 'import json, sys, zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))', file], { encoding: 'utf8' })), names);
+  }
+});
