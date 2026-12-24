@@ -2,6 +2,7 @@
 # every package under packages/ whose version is not yet on npm.
 # Publishes by trusted publishing (OIDC): no npm token is stored anywhere.
 # Re-run it to retry; a version already on npm is skipped.
+# A package new to npm needs its first version published by hand: npm refuses it here, the others go on, and the run ends red.
 # Provenance is off: npm requires package.json's repository to be the repository
 # that built the package, and that is Codeberg while the build runs on GitHub.
 name: publish
@@ -28,12 +29,14 @@ jobs:
       - run: npm test
       - name: Publish each package whose version is not yet on npm
         run: |
+          refused=
           for dir in packages/*/; do
             name=$(node -p "require('./${dir}package.json').name")
             version=$(node -p "require('./${dir}package.json').version")
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already on npm"
             else
-              npm publish -w "$name" --access public --provenance=false
+              npm publish -w "$name" --access public --provenance=false || refused="$refused $name"
             fi
           done
+          if [ -n "$refused" ]; then echo "not published:$refused"; exit 1; fi
