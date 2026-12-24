@@ -222,3 +222,27 @@ test('the writer claims .css, or what it is told to', () => {
   assert.deepEqual(['a.css', 'A.CSS', 'a.scss', 'css'].map((f) => cssWriter().claims(f)), [true, true, false, false]);
   assert.equal(cssWriter({ claims: (f) => f === 'x' }).claims('x'), true);
 });
+
+test('an @import goes before every @namespace and rule, and a @namespace before every rule', () => {
+  const NS = '@namespace svg url(s);', add = (step, text) => after(text, 'add', `/${step}`, null);
+  assert.equal(add('@import "n"', `${NS}\nsvg|a { b: c }`), `@import "n";\n\n${NS}\nsvg|a { b: c }`);
+  assert.equal(add('@import "n"', `/* n */\n${NS}\n`), `@import "n";\n\n/* n */\n${NS}\n`);
+  assert.equal(add('@IMPORT "n"', `@charset "utf-8";\n@Import "m"; /* m */\n${NS}\n`), `@charset "utf-8";\n@Import "m"; /* m */\n@IMPORT "n";\n${NS}\n`);
+  assert.equal(add('@import "n"', '@layer a, b;\n\ni { b: c }\n@layer c;\n'), '@layer a, b;\n@import "n";\n\ni { b: c }\n@layer c;\n');
+  assert.equal(add('@import "n"', '@layer a { i { b: c } }\n@layer c;\n'), '@import "n";\n\n@layer a { i { b: c } }\n@layer c;\n');
+  assert.equal(add('@namespace svg url(s)', '@import "m";\ni { b: c }\n@layer c;\n'), `@import "m";\n${NS}\ni { b: c }\n@layer c;\n`);
+  assert.equal(add('@namespace svg url(s)', 'i { b: c }\n'), `${NS}\n\ni { b: c }\n`);
+  // Two put at one place come out in the one order that counts, or overlap.
+  const IMPORT = ['add', '/@import "n"', null], SPACE = ['add', '/@namespace svg url(s)', null], RULE = ['add', '/b', { top: '0' }];
+  const rank = (s) => (s.startsWith('@import') ? 0 : s.startsWith('@namespace') ? 1 : 2);
+  for (const text of ['i { b: c }\n', '\n\ni { b: c }\n', '\u{1F600} { b: c }', '/* c */ i { b: c }', '@import "m";\n', '@import "m";\ni { b: c }\n', '@import "m"', `${NS.replace('svg', 'm')}\n`, `@import "m";\n${NS.replace('svg', 'm')}\ni { b: c }\n`, '/* c */\n']) {
+    for (const [a, b] of [[IMPORT, SPACE], [SPACE, RULE], [IMPORT, RULE]]) for (const pair of [[a, b], [b, a]]) {
+      const out = both(text, ...pair);
+      if (out === 'overlap') continue;
+      const ranks = sheet(out).nodes.map((n) => rank(n.step));
+      assert.equal(ranks.length, sheet(text).nodes.length + 2, out);
+      assert.deepEqual(ranks, ranks.toSorted(), out);
+    }
+  }
+  assert.notEqual(both('i { b: c }\n', IMPORT, SPACE), 'overlap');
+});

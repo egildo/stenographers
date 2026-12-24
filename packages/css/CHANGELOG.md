@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **An `@import` added goes before every `@namespace` and rule, and a `@namespace` before every rule.** After them a browser ignores it. Two added at one place come out in that order or overlap.
+
 ## 0.1.0 — 2026-12-24
 
 - **First version.** A path goes down the sheet by selector, at-rule and property, as they are written: `/@media print/h1/color`. A declaration's value is its text, a rule's a `Map`, a statement's (`@import url(x)`) `null` and the whole sheet's, at `""`, its text.
