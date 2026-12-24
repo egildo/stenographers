@@ -119,6 +119,8 @@ A browser that meets an open quote or bracket loses the declarations after it, s
 
 It checks no value against its property and no selector against the page: `color: 12px` is written as asked. It reads plain CSS, neither SCSS nor Less. One of two rules with the same selector can be changed only by writing the sheet whole.
 
+It answers each edit against the sheet as opened and knows of no other. Something added or removed beside another can overlap it, as two `@import`s added to a sheet with no rule do, and a program that applies several edits refuses the second. In an empty file there is nothing to overlap: put an `@import` there before a rule.
+
 ## The reading underneath
 
 `sheet(text)` gives every rule and declaration with its step and its span in the text, as the writer itself reads them. It throws on a sheet that opens as `sheet-malformed`.

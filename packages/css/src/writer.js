@@ -182,6 +182,9 @@ export function cssWriter({ claims = (location) => /\.css$/i.test(location) } = 
         const { nodes } = parent, top = parent === tree, { spell, step } = spelling(parent), edits = [], close = top ? tree.to : parent.to - 1;
         const after = [0, 1, 2].map((k) => nodes.findLast((c) => kind(c) === k) ?? nodes.findLast((c) => kind(c) < k));
         for (const [anchor, group] of Map.groupBy(things.toSorted((a, b) => kind(a[1]) - kind(b[1])), ([, v]) => after[kind(v)])) {
+          // Two edits that put things at one place are applied in any order. In the sheet that could leave an `@import` after its first rule, or a semicolon loose between two, and a browser drops what follows either: such a splice takes in what stands before it, so that the other overlaps it or comes after.
+          const held = anchor?.from ?? back(close) - 1;
+          if (top && held >= tree.from && (anchor?.ended === false || (after[2] === anchor && kind(group[0][1]) === 0))) edits.push({ from: held, to: held, out: '' });
           const near = anchor ?? nodes[0], indent = near ? indentAt(near.start) : top ? '' : indentAt(parent.from) + step;
           const spelled = group.map(([k, v]) => spell(k, v, indent) + (v instanceof Map ? '' : ';'));
           if (!near) {
@@ -270,7 +273,11 @@ export function cssWriter({ claims = (location) => /\.css$/i.test(location) } = 
             if (old === undefined) return refuse('edit-target-repeated', `${JSON.stringify(n.step)} holds a step twice: write what is in it`);
             const edits = [], fresh = [];
             if (n.nodes) rewrite(n, value, edits, fresh);
-            else { edits.push({ from, to, out: value }); fresh.push([n.step, value]); }
+            else {
+              const at = from === to ? from - 1 : from; // an empty value takes in what stands before it, or what is added at the same place could come first
+              edits.push({ from: at, to, out: text.slice(at, from) + value });
+              fresh.push([n.step, value]);
+            }
             return finish(path, n, value, fresh, edits);
           },
           add(path, value) {

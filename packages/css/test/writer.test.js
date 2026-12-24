@@ -134,6 +134,31 @@ test('what is removed takes the comments that are its own and the gap before it;
   ]);
 });
 
+/** Two edits asked of one sheet and applied together, the first of them first where both are at one place; or the word for two that overlap. */
+function both(text, ...edits) {
+  const bytes = new TextEncoder().encode(text), document = open(text), [a, b] = edits.map(([verb, path, v]) => document[verb](path, value(v)).edit);
+  if (a.start < b.end && b.start < a.end) return 'overlap';
+  const [first, last] = [a, b].sort((x, y) => x.start - y.start || x.end - y.end);
+  return new TextDecoder().decode(new Uint8Array([...bytes.subarray(0, first.start), ...first.bytes, ...bytes.subarray(first.end, last.start), ...last.bytes, ...bytes.subarray(last.end)]));
+}
+test('two edits at one place are right in either order, or overlap', () => {
+  const RULE = ['add', '/b', { top: '0' }], IMPORT = ['add', '/@import "n"', null];
+  for (const [text, a, b, out] of [
+    // A custom property with no value and no semicolon, and what is added after it.
+    ['a{--x:}', ['write', '/a/--x', '1'], ['add', '/a/top', '0'], 'a{--x:1;top:0}'],
+    // What follows a statement with no semicolon brings one, and a second would stand loose in the sheet.
+    ['@import "é"', RULE, IMPORT, 'overlap'],
+    ['@import "é"', RULE, ['remove', '/@import "é"'], 'overlap'],
+    // An @import after a rule is nothing to a browser.
+    ['@import "m";\n', RULE, IMPORT, '@import "m";\n@import "n";\n\nb {\n  top: 0;\n}\n'],
+    ['/* c */\n', RULE, IMPORT, 'overlap'],
+    ['/* c */', RULE, IMPORT, '/* c */\n\n@import "n";\n\n\nb {\n  top: 0;\n}\n'],
+    ['a{b:c;d:e}', ['add', '/a/f', 'g'], ['remove', '/a/d'], 'a{b:c;f:g}']
+  ]) for (const pair of [[a, b], [b, a]]) assert.equal(both(text, ...pair), out, `${JSON.stringify(text)}: ${pair.map((e) => e.slice(0, 2).join(' ')).join(' and ')}`);
+  assert.equal(both('@import "m";\n', RULE, ['add', '/i', {}]), '@import "m";\n\nb {\n  top: 0;\n}\n\ni {}\n');
+  assert.equal(both('a{}', ['add', '/a/top', '0'], ['add', '/a/left', '0']), 'a{\n  top: 0;\n\n  left: 0;\n}');
+});
+
 test('a block written keeps the bytes of what it does not change', () => {
   all('write', [
     [SHEET, '/h1', { margin: '1px', color: 'red', top: '0' }, cut('margin:  0;', 'margin:  1px;\n\n\ttop:  0;')],
