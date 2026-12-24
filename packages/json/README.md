@@ -108,9 +108,7 @@ One code is its own: `edit-target-repeated`, for a path through a key its object
 
 It reads no JSON5: no single quotes and no bare keys.
 
-It answers each edit against the file as opened and knows of no other, so two edits that add to one empty list or object, or that together empty one, do not join. Two keys added to `{}` come out with no comma between them.
-
-**Two items added to `[]` make one: `2` and `3` come out as `[23]`**, which opens without complaint. Write such a list or object whole, with all its changes, or open the result of one edit before asking for the next.
+It answers each edit against the file as opened and knows of no other. An entry added or removed beside another can overlap it, as two added to `{}` do, and a program that applies several edits refuses the second. Write such a list or object whole, with all its changes.
 
 ## The reading underneath
 

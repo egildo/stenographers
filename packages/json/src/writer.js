@@ -216,7 +216,7 @@ export function jsonWriter({ claims = (location) => /\.jsonc?$/i.test(location) 
         for (const s of splices) { out += text.slice(from, s.from) + s.out; from = s.to; }
         return out + text.slice(from, to);
       };
-      /** The splices, in the file's order, that leave a container the entries `stays` says, each with its `change`, and put new ones after its last. */
+      /** The splices, in the file's order, that leave a container the entries `stays` says, each with its `change`, and put new ones after its last. Those that find it empty or leave it so take in its closing bracket: they are right only while no other edit puts an entry there, and one that does overlaps them. */
       const reshape = (n, up, stays, change, come, into) => {
         const put = (from, to, out) => into.push({ from, to, out });
         const { nodes, list } = n, last = nodes.at(-1);
@@ -225,7 +225,7 @@ export function jsonWriter({ claims = (location) => /\.jsonc?$/i.test(location) 
           const style = { ...layout(undefined, up, list) };
           style.lines ||= breaks(text.slice(n.from, n.to));
           const inset = style.lines ? indent(n.from) : '';
-          return put(before(text, n.to - 1), n.to - 1, between(come.map(([name, v]) => label(name, style.colon) + spell(v, inset + unit(), style)), inset, style, list));
+          return put(before(text, n.to - 1), n.to, between(come.map(([name, v]) => label(name, style.colon) + spell(v, inset + unit(), style)), inset, style, list) + text[n.to - 1]);
         }
         const kept = nodes.map(stays), final = kept.lastIndexOf(true), trailing = comma(last) >= 0, apart = lined(last) ? eol + indent(last.start) : nodes[1] ? gap(last) : blank();
         const news = come.map(([name, v]) => label(name, colon(n)) + fresh(v, undefined, n, last.start)).join(`,${apart}`) + (trailing ? ',' : '');
@@ -255,6 +255,7 @@ export function jsonWriter({ claims = (location) => /\.jsonc?$/i.test(location) 
           put(at, at, (!trailing && flat ? ',' : '') + apart + news);
         } else if (before(text, from) === n.from + 1 && !text.slice(to, n.to - 1).trim()) put(n.from + 1, n.to - 1, '');
         else cut();
+        if (final < 0 && !come.length) put(n.to, n.to, '');
       };
       /** The splices that make a value hold another: a container keeps the bytes of every entry that is not changed, a list compared by index, and of a name given twice keeps the last. */
       const rework = (n, up, v, into) => {

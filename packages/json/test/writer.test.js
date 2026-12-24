@@ -89,6 +89,29 @@ test('an entry comes with the gap and the colon of the one beside it, and keeps 
   ['{\n    "a": {},\n    "b": [1]\n}', 'add', '/a/c', 1, '{\n    "a": {"c": 1},\n    "b": [1]\n}']
 ]));
 
+/** Two edits asked of one text: applied together in either order, or the word for two that overlap. */
+function both(text, ...edits) {
+  const bytes = encode(text), { document } = open(text), [a, b] = edits.map(([verb, ...rest]) => document[verb](...rest).edit);
+  if (a.start < b.end && b.start < a.end) return 'overlap';
+  const [first, last] = [a, b].sort((x, y) => x.start - y.start || x.end - y.end);
+  return decode(new Uint8Array([...bytes.subarray(0, first.start), ...first.bytes, ...bytes.subarray(first.end, last.start), ...last.bytes, ...bytes.subarray(last.end)]));
+}
+test('two edits of one container overlap where one is right only while the other is not made, and are right together elsewhere', () => {
+  for (const [text, a, b, out] of [
+    ['{"l":[]}', ['add', '/l/0', 2], ['add', '/l/-', 3], 'overlap'],
+    ['{}', ['add', '/b', 2], ['add', '/c', 3], 'overlap'],
+    ['{"a": 1}', ['remove', '/a'], ['add', '/b', 2], 'overlap'],
+    ['[1]', ['remove', '/0'], ['add', '/1', 2], 'overlap'],
+    ['{\n  "a": 1\n\n  // loose\n}', ['remove', '/a'], ['add', '/b', 2], 'overlap'],
+    ['{"a": 1, "b": 2}', ['remove', '/a'], ['remove', '/b'], 'overlap'],
+    ['{"a": 1}', ['add', '/b', 2], ['add', '/c', 3], '{"a": 1, "b": 2, "c": 3}'],
+    ['{"a": 1, "b": 2}', ['remove', '/b'], ['add', '/c', 3], '{"a": 1, "c": 3}'],
+    ['{"a": {}, "b": {"c": 1}}', ['add', '/a/d', 2], ['remove', '/b/c'], '{"a": {"d": 2}, "b": {}}'],
+    ['{"a": {}}', ['add', '/a/d', 2], ['add', '/b', 3], '{"a": {"d": 2}, "b": 3}'],
+    ['[1,]', ['add', '/0', 0], ['add', '/-', 2], '[0, 1, 2,]']
+  ]) assert.equal(both(text, a, b), out, `${text}: ${a.join(' ')} and ${b.join(' ')}`);
+});
+
 test('a new list or object is laid out as the one it replaces, else as those beside it', () => {
   const tokens = fixture('studio.tokens.json'), config = fixture('tsconfig.json');
   const last = '      "5": { "$value": "{ins.quanta.fi.21}" }';
