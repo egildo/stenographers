@@ -222,11 +222,11 @@ const target = (a) => `${a.getAttribute('href') ?? ''}${a.hasAttribute('title') 
 
 /** Typed text over an old text node: the common head and tail keep their bytes, the middle is escaped. */
 function text(now, o, ctx) {
-  const raw = sliceOf(ctx, o);
-  if (now === o.value) return raw;
+  const [raw, was] = [sliceOf(ctx, o), o.value].map((s) => s.replace(/\r\n/g, '\n'));
+  if (now === was) return raw;
   if (ctx.strict) return escape(now, o.position.start.column === 1).replace(/(?<!\\):/g, '\\:');
   // ponytail: a text run whose bytes are not its value (an escape, an entity, an indented continuation line) is written fresh once touched; mapping value to bytes would keep the author's escapes.
-  if (raw !== o.value) return escape(now, o.position.start.column === 1);
+  if (raw !== was) return escape(now, o.position.start.column === 1);
   let p = 0;
   while (p < now.length && p < raw.length && now[p] === raw[p]) p++;
   let s = 0;

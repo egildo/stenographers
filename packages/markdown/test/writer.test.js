@@ -169,4 +169,5 @@ test('a lone surrogate is refused, in what is typed and in bytes that stand; an 
   assert.equal(document.write('', [['<p>a\uD800</p>', 'text', false]]).code, 'edit-unrepresentable');
   assert.equal(document.write('', [['<p>a</p>', 'text', false, 'a\uDC00', true]]).code, 'edit-unrepresentable');
   assert.throws(() => document.write('', [['<p>a</p>', , false]]), TypeError);
+  assert.throws(() => document.write('no path', {}), TypeError);
 });

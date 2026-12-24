@@ -1,7 +1,7 @@
 // The contract's writer for Markdown. A path is a JSON Pointer over the heading outline: each step a heading's plain text, escaped as RFC 6901 does, a repeated sibling heading's step suffixed `@n`, and a heading whose own text ends in `@` and digits suffixed `@1` even when first, so a step's last `@n` is always its ordinal; the empty path is the preamble. A path addresses a section's own run: its heading line and the blocks after it, up to the next heading of any rank, so no two paths share a byte. The value is the run's blocks (`writeRun`), which the stenographers write over the run's bytes. Only `set`: a structural edit is a new value for a run too (a heading deleted is its run without it, a section deleted its run set to nothing). Bytes are counted here and nowhere else: the rest works in string positions.
 import { parseMarkdown } from './parse.js';
 import { writeFlow } from './flow.js';
-import { means } from './html.js';
+import { means, nodesOf } from './html.js';
 import { start, end } from './write.js';
 
 const encoder = new TextEncoder();
@@ -41,10 +41,9 @@ export function outline(tree, text) {
   return { runs, siblings };
 }
 
-const parsed = (html) => { const t = globalThis.document.createElement('template'); t.innerHTML = html; return t.content; };
 // A value's entry: its one element, or null where it holds anything but one, white space aside.
 function elementOf(html) {
-  const [el, more] = [...parsed(html).childNodes].filter((n) => n.nodeType !== 3 || /\S/.test(n.data));
+  const [el, more] = nodesOf(html).filter((n) => n.nodeType !== 3 || /\S/.test(n.data));
   return el?.nodeType === 1 && !more ? el : null;
 }
 
@@ -62,7 +61,7 @@ export function writeRun(text, run, value, file) {
   const used = new Set();
   let next = 0;
   const blocks = value.map(([html, was, same, prior = null, keep = false]) => {
-    const el = parsed(html).firstElementChild;
+    const el = nodesOf(html).find((n) => n.nodeType === 1);
     let j = -1;
     if (was != null) {
       j = bytes.findIndex((b, k) => k >= next && !used.has(k) && b === was);
@@ -73,9 +72,10 @@ export function writeRun(text, run, value, file) {
     return { el, j, same: j >= 0 && same && bytes[j] === was, bytes: keep && prior != null ? prior : null, over: prior, firm: j >= 0 && !!el && sameKind(el, run.blocks[j]) };
   });
   const out = writeFlow(blocks, { text, spans: olds, from: run.from, to: run.to, section: run.heading }, file);
-  // A rule left first in the file would open frontmatter, so a line end goes before it.
-  if (run.from || !out.text.startsWith('---') || text.startsWith('---')) return out;
-  return { text: `\n${out.text}`, spans: out.spans.map(([a, b]) => [a + 1, b + 1]) };
+  // A rule left first in the file would open frontmatter, so a line end goes before it. Every line end written is an LF, and in a file that has none alone it is the file's own.
+  const lead = !run.from && out.text.startsWith('---') && !text.startsWith('---') ? '\n' : '', crlf = text.includes('\r\n') && !/(?<!\r)\n/.test(text);
+  const ended = (s) => (crlf ? s.replace(/(?<!\r)\n/g, '\r\n') : s);
+  return { text: ended(lead + out.text), spans: out.spans.map((span) => span.map((i) => ended(lead + out.text.slice(0, i)).length)) };
 }
 const KIND = { paragraph: 'p', code: 'pre', blockquote: 'blockquote', table: 'table', thematicBreak: 'hr' };
 const sameKind = (el, md) => {
@@ -179,8 +179,8 @@ export function markdownWriter({ markdown, claims = (location) => /\.md$/i.test(
           return run ? { ok: true, start: byte(run.from), end: byte(run.to) } : refuse('edit-target-absent', `no section at ${JSON.stringify(path)}`);
         },
         write(path, value) {
-          if (!pointer(path)) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
           if (!isEditData(value)) throw new TypeError('a value is EditData: a scalar, an array or a Map, never a plain object');
+          if (!pointer(path)) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
           const run = runs.get(path);
           if (!run) return refuse('edit-target-absent', `no section at ${JSON.stringify(path)}`);
           if (!wellFormed(value)) return refuse('edit-unrepresentable', 'the value of a section is its blocks, each [html, its bytes at the base or null, unchanged, its prior bytes or null, whether they stand]');
@@ -196,13 +196,14 @@ export function markdownWriter({ markdown, claims = (location) => /\.md$/i.test(
           if (why) return refuse('edit-read-back', why);
           return { ok: true, edit: { start: byte(run.from), end: byte(run.to), bytes: encoder.encode(written.text) } };
         },
-        // A list along the path changed length: as many headings no longer share a step's parent and its text.
+        // A list along the path changed length: as many headings no longer share a step's parent and its text. None is a heading that is gone, not one that moved.
         shifted(path, newer) {
           let parent = '';
           for (const s of path.split('/').slice(1)) {
             const name = s.replace(/@\d+$/, '');
             const key = `${parent}\0${name}`;
-            if (siblings.get(key) !== newer.siblings?.get(key)) return true;
+            const now = newer.siblings?.get(key);
+            if (now && now !== siblings.get(key)) return true;
             parent += `/${s}`;
           }
           return false;

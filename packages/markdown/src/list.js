@@ -2,10 +2,8 @@
 import { isBlock, sliceOf, span, start, end, writeNode, readBack, shift } from './write.js';
 import { domOf, bare } from './html.js';
 import { flowOver, partners } from './flow.js';
+import { looseList } from './figure.js';
 
-// Tight or loose, as mdast-util-to-hast decides it: a list is loose when it or any item is spread, an item whose `spread` is unknown when it holds more than one child.
-const looseItem = (item) => (item.spread == null ? item.children.length > 1 : item.spread);
-const looseList = (list) => list.spread || list.children.some(looseItem);
 const boxOf = (li) => (li.classList.contains('task-list-item') ? li.querySelector('input[type="checkbox"]') : null);
 // An item's marker as its first line holds it, with the spaces up to its content.
 const markerOf = (k, ctx) => { const m = /^(?:[-*+]|\d{1,9}[.)])(?: {1,4})?/.exec(sliceOf(ctx, k))[0]; return /\s$/.test(m) ? m : `${m} `; };
@@ -49,7 +47,7 @@ export function list(el, md, ctx) {
 /** An item's content as blocks: a stretch of inline content (a tight item's text) is one paragraph, a comment beside blocks a block, the whitespace between blocks is the gap's, a task item's checkbox is its marker's. */
 function blocksOf(li) {
   // `li` is writeNode's copy, so it is taken apart in place.
-  const box = li.classList.contains('task-list-item') && li.querySelector('input[type="checkbox"]');
+  const box = boxOf(li);
   if (box) {
     const after = box.nextSibling;
     box.remove();

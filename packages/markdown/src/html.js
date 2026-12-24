@@ -35,12 +35,15 @@ const handlers = { containerDirective, linkReference: drawn(defaultHandlers.link
 /** The hast of an mdast tree. */
 export const hastOf = (mdast) => toHast(mdast, { allowDangerousHtml: true, handlers });
 
-/** The DOM nodes an mdast node stands for in HTML. */
-export function domOf(mdast) {
+/** The DOM nodes of an HTML text, every line end in it an LF, as a browser's parser has them and a DOM outside one may not. */
+export function nodesOf(html) {
   const t = document.createElement('template');
-  t.innerHTML = htmlOf(hastOf(mdast));
+  t.innerHTML = html.replace(/\r\n?/g, '\n');
   return [...t.content.childNodes];
 }
+
+/** The DOM nodes an mdast node stands for in HTML. */
+export const domOf = (mdast) => nodesOf(htmlOf(hastOf(mdast)));
 
 /** Whether a DOM node is what an mdast node means in HTML (the test that lets an unchanged node keep its bytes), the whitespace between its blocks aside (`bare`). */
 export function means(node, mdast) {

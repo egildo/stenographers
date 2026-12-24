@@ -9,7 +9,7 @@
 - **Breaking: no path comes to name another section.** A heading renamed, typed or deleted so that a path already in the file would lead elsewhere (`# A` renamed `B` where a `# B` follows) is refused with `edit-read-back`. An unused name is free, and a section set to nothing may be deleted even when a namesake then takes its path.
 - **Breaking: a value's entry is exactly one block.** A second element, text beside it, or a comment alone is `edit-unrepresentable`: all but the first element was dropped without a word.
 - **Breaking: an ordered list that counts by ones goes on counting** when an item is put in or taken out: `1. 2. 3.` with one more is `1. 2. 3. 4.`, where it was `1. 2. 2. 3.`. A list that repeats one number goes on repeating it, any other keeps its numbers, and a list whose first item goes keeps its start.
-- **Breaking: `shifted` counts the first of a name too**, at every step of the path: `/A` and `/A/x` are shifted by a second `# A`, where only a path with an ordinal was.
+- **Breaking: `shifted` counts the first of a name too**, at every step of the path: `/A` and `/A/x` are shifted by a second `# A`, where only a path with an ordinal was. A heading that is gone has not shifted.
 - **Breaking: `writeFlow` answers `text` and `spans`** and no `report`. A block may say `firm`, that its bytes are still of the kind its old ones were.
 - **`@stenographers/markdown`, in the stenographers monorepo.** The package takes the family's scope and passes the stenography suite, all seven laws.
 - **A reference carries its target.** `parseMarkdown` puts `url` and `title` on every `linkReference` and `imageReference`, from the first definition of the label at any depth, and `hastOf`, `htmlOf` and `domOf` draw it from them: a block given alone means what it means in its file, and definitions beside it change nothing.
@@ -24,6 +24,7 @@
 - **What stands between blocks is kept, once.** A comment or a definition goes with the block it stood before, or with the next that stays; it was lost or doubled when blocks moved or went, and an emptied preamble lost its frontmatter. In a quote, a directive or an item it changed lane, refused or was lost.
 - **Blocks are never glued.** Two that stood side by side keep the white space between them, any others get a blank line, frontmatter, comments and the next section counted. An empty comment keeps apart two that would read as one: lists of one marker, and an indented block after a list, a footnote or another.
 - **A new list, quote, fence or rule is Markdown**: it was raw HTML. What Markdown cannot say is still raw HTML, with its blank lines as `&#10;`, since a blank line ended it.
+- **A file whose every line ends in CRLF keeps to it.** What was new in it ended in LF, and a paragraph of several lines had its other lines escaped anew when one was edited.
 - **Something empty can be typed into**: a heading, an item, a quote or a fence with nothing in it lost the first text given to it, and a heading can be emptied.
 - **A paragraph with a hard break in it stays Markdown when it is edited**: it became raw HTML.
 - **An underlined heading leaves the definitions above it alone**: one on the line before was taken for a part of the heading, and went with it.

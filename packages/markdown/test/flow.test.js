@@ -82,7 +82,7 @@ test('lines that moved do not take the indent or the prefix of those whose place
   assert.equal(save('  - _a_\n\n    - b\n    - c\n\n- d\n', '', swap), '  - d\n\n  - _a_\n\n    - b\n    - c\n');
   assert.equal(save('> _a_ b\nc\n>\n> _d_\n', '', swap), '> _d_\n>\n> _a_ b\n> c\n');
   // An empty line takes neither, whatever ends it, and a line of spaces in a fence is not one.
-  assert.equal(save('> _a_\r\n>\r\n> b\r\n', '', change(0, (el) => el.append(...parse('<p>c</p>')))), '> _a_\r\n>\r\n> b\n>\n> c\r\n');
+  assert.equal(save('> _a_\r\n>\r\n> b\r\n', '', change(0, (el) => el.append(...parse('<p>c</p>')))), '> _a_\r\n>\r\n> b\r\n>\r\n> c\r\n');
   assert.equal(save('>\n> b\n', '', change(0, (el) => el.append(...parse('<p>c</p>')))), '>\n> b\n>\n> c\n');
   assert.equal(save('- a\n- ```\n  x\n    \n  y\n  ```\n', '', change(0, (el) => { el.append(li('b')); el.prepend(li('c')); })), '- c\n- a\n- ```\n  x\n    \n  y\n  ```\n- b\n');
 });
@@ -192,6 +192,18 @@ test('a heading may take an unused name, not one by which a path would come to n
   assert.equal(save(md, '', () => [add('<h1>D</h1>')]), `# D\n\n${md}`);
 });
 
+test('a file whose every line ends in CRLF keeps to it, in what is typed as in what is new; one of both keeps what it has', () => {
+  const list = add('<ul><li>a</li><li>b</li></ul>'), crlf = (s) => s.replaceAll('\n', '\r\n');
+  assert.equal(save(crlf('A\n\nB\n'), '', (v) => [v[0], list, v[1]]), crlf('A\n\n- a\n- b\n\nB\n'));
+  assert.equal(save(crlf('a [1]\nb [2]\nc\n'), '', change(0, (el) => el.append('!'))), crlf('a [1]\nb [2]\nc!\n'));
+  assert.equal(save(crlf('```\nx\n```\n'), '', change(0, (el) => { el.firstChild.textContent = 'x\n\ny\n'; })), crlf('```\nx\n\ny\n```\n'));
+  assert.equal(save(crlf('intro\n\n---\n\n# H\n'), '', drop(0)), crlf('\n---\n\n# H\n'));
+  assert.equal(save('A\r\n\r\nB\nb\n', '', change(0, (el) => el.append('!'))), 'A!\r\n\r\nB\nb\n');
+  const text = crlf('A\n\nB\n'), run = outline(parseMarkdown(text), text).runs.get('');
+  const { text: out, spans } = writeRun(text, run, [list, ['<p>B</p>', 'B', true]], {});
+  assert.deepEqual(spans.map((s) => out.slice(...s)), [crlf('- a\n- b'), 'B']);
+});
+
 test('a value\'s entry is one block', () => {
   for (const html of ['<p>a</p><p>b</p>', '<p>a</p>b', 'bare', '', '<!-- alone -->', '<!-- c --><p>a</p>']) assert.equal(save('text\n', '', () => [add(html)]), 'edit-unrepresentable', html);
   assert.equal(save('text\n', '', () => [add('\n<p>a</p>\n')]), 'a\n');
@@ -208,4 +220,6 @@ test('shifted: a list along the path changed length, for the first of a name too
   assert.equal(one.shifted('/A/B', before), true);
   assert.equal(one.shifted('/A', two), false);
   assert.equal(one.shifted('/A/B', open('# A\n\n## B\n\n# C\n')), false);
+  // One that is gone, or whose parent is, has not moved.
+  for (const now of ['# C\n', '# A\n', '# C\n\n## B\n']) assert.equal(one.shifted('/A/B', open(now)), false, now);
 });

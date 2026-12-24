@@ -4,14 +4,15 @@ import { checked, span, start, end, sliceOf } from './write.js';
 import { domOf } from './html.js';
 
 const LABEL = /\s*\{#([^}]+)\}\s*$/;
+// Tight or loose, as mdast-util-to-hast decides it: a list is loose when it or any item is spread, an item whose `spread` is unknown when it holds more than one child.
+export const looseList = (list) => list.spread || list.children.some((i) => (i.spread == null ? i.children.length > 1 : i.spread));
 
 /**
  * Marks each figure of a tree of the plain parse, in place, for mdast-util-to-hast (`data.hName`, `data.hProperties`, `data.hChildren` on the paragraph), leaving its children and their positions as they are.
  * @param {object} tree the plain parse's mdast
  */
 export function figures(tree) {
-  // A tight list's items hold their paragraphs unwrapped (mdast-util-to-hast's rule, the list's looseness), so core, which promotes a `p`, finds none there.
-  const loose = (list) => list.spread || list.children.some((i) => (i.spread == null ? i.children.length > 1 : i.spread));
+  // A tight list's items hold their paragraphs unwrapped, so core, which promotes a `p`, finds none there.
   (function walk(node, tight) {
     if (node.type === 'paragraph' && !tight) {
       const kids = node.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
@@ -27,7 +28,7 @@ export function figures(tree) {
         };
       }
     }
-    const items = node.type === 'list' && !loose(node);
+    const items = node.type === 'list' && !looseList(node);
     node.children?.forEach((c) => walk(c, items ? 'item' : tight === 'item' && node.type === 'listItem'));
   })(tree, false);
 }
