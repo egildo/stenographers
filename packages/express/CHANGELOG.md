@@ -3,9 +3,10 @@
 ## 0.2.0 — unreleased
 
 - **Breaking: an array with a hole is not a value** and throws a `TypeError`; it was refused.
+- **Breaking: Node 22 or later**, as `engines` says.
 - **A bigint as a name is refused** as `edit-unrepresentable`, alone or inside a list or a `Map`. It threw.
 - **A schema with a byte order mark is read**, and every offset counts it. It was refused.
-- **An answer given again takes about half the time.** `subtypes` keeps its two answers, direct and `all`, apart.
+- **An answer given again is faster.** `subtypes` keeps its two answers, direct and `all`, apart.
 
 ## 0.1.0 — 2026-12-08
 

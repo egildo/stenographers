@@ -21,4 +21,5 @@
   ending. A property goes after the last property, a rule after the last rule, an `@import` after the last statement.
 - **A sheet PostCSS cannot read**, or one nested more than 500 deep, opens with the one path `""`, to be written whole;
   any other path is `sheet-malformed`.
+- **Node 22 or later**, as `engines` says.
 - **`sheet(text)`** answers the reading the writer itself uses: every rule and declaration with its place in the text.

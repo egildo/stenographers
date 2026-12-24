@@ -17,4 +17,5 @@
   object whole keeps the last.
 - **A file that nests more than 500 deep** is refused as `open-unreadable`, and a value that would is
   `edit-unrepresentable`.
+- **Node 22 or later**, as `engines` says.
 - **`tree(text)`** answers the reading the writer itself uses: every value with its place in the text.

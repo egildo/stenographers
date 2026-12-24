@@ -9,12 +9,12 @@
   the stack.
 - **Breaking: an array with a hole is not a value** and throws a `TypeError`. Over a list as long, it passed for the value
   already there.
+- **Breaking: Node 22 or later**, as `engines` says.
 - **What was read goes back as the bytes it was.** A file that holds a letter beyond ASCII as it is, in UTF-8 or any other
   encoding, had it changed by a write of the value already there; a list with such a member could not be edited; and a
   comment inside a member kept was changed without a word.
-- **Opening is about three times faster and holds a quarter of the memory**: a 53 MB model in 0.7 s and 187 MB, where it
-  took 2.1 s and 780 MB. Reading every attribute of it takes 1.1 s, where it took 1.5.
-- **`remove` no longer reads the file again**: some 4 microseconds in that model, where it took over 2 s.
+- **Opening is faster and holds a fraction of the memory**, since no attribute is kept until it is asked for.
+- **`remove` no longer reads the file again.**
 - **`add` at a number no double holds is refused** as `edit-read-back`. It was written, and read as another number.
 
 ## 0.2.0 — 2026-12-01
