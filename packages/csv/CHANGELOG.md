@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 — 2026-12-24
 
 - **A row added with a key cell that is no string is `edit-unrepresentable`.** A bigint there made `add` throw.
 

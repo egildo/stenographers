@@ -1,6 +1,6 @@
 # Stenography
 
-**0.4.0.** The contract a stenographer meets.
+**0.5.0.** The contract a stenographer meets.
 
 A stenographer writes an edited value back over its old bytes, in the author's style, and touches nothing else. This specification says what that means precisely enough for a suite to check it. How a document is read into values, how edits are staged and how files are written are outside it, and are the caller's.
 
@@ -109,6 +109,6 @@ This specification's version is the package's. A *normative* change alters what 
   - An array with a hole is not a value.
   - A known failure that no longer fails, a feature declared and never tried, and an `unreadable` that is not a `Uint8Array` are failures.
   - `below` and `parent` answer as before, and faster.
-- Unreleased, 0.5.0: normative, and it only adds.
+- 0.5.0: normative, and it only adds.
   - A removal is held to its entry where `shifted` answers true too: a splice that changes nothing, or that takes the entry beside it, is a failure.
   - `add` is tried without `remove`, on what the host gives (`adds`). `amend` is tried. Either one declared and never tried is a failure.

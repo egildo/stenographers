@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 — 2026-12-24
 
 - **A no-break space between blocks stands once, where it stood**, and so does any other space HTML does not collapse. It was taken for indent and copied before each new block.
 

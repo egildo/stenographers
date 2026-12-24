@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-24
 
 - **Breaking: a write that would move another section is `edit-read-back`**, as when `## B` made `# B` would take in the `## C` after it. The sections below the one written may still move with it.
 

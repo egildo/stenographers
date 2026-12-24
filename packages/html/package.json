@@ -1,6 +1,6 @@
 {
   "name": "@stenographers/html",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Write the edited blocks of an HTML page back over their old bytes, and touch nothing else.",
   "type": "module",
   "exports": {
@@ -19,7 +19,7 @@
     "parse5": "8.1.1"
   },
   "devDependencies": {
-    "@stenographers/stenography": "0.4.0"
+    "@stenographers/stenography": "0.5.0"
   },
   "repository": {
     "type": "git",

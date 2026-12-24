@@ -1,6 +1,6 @@
 {
   "name": "@stenographers/stenography",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Specify, type and test a stenographer: a writer that puts an edited value back over its old bytes and touches nothing else.",
   "type": "module",
   "exports": {

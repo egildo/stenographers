@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-24
 
 - **Breaking: an instance number past 9007199254740991 is refused**, at `open`, by `instances` and in a reference given. It was read as its neighbour, and a path could reach the wrong instance.
 - **Breaking: a file cut short inside its last `ENDSEC;` does not open**, nor one where another word begins with `ENDSEC`.

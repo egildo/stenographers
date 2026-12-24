@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-24
 
 - **An `@import` added goes before every `@namespace` and rule, and a `@namespace` before every rule.** After them a browser ignores it. Two added at one place come out in that order or overlap.
 

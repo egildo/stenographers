@@ -1,6 +1,6 @@
 {
   "name": "@stenographers/css",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Write an edited declaration or rule of a stylesheet back over its old bytes, and touch nothing else.",
   "type": "module",
   "exports": {
@@ -19,7 +19,7 @@
     "postcss": "^8.5.28"
   },
   "devDependencies": {
-    "@stenographers/stenography": "0.4.0"
+    "@stenographers/stenography": "0.5.0"
   },
   "repository": {
     "type": "git",
