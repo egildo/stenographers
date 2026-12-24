@@ -217,6 +217,44 @@ test("an entry removed is gone, the others stand, and it is there when added bac
   assert.match(failures({ ...list(), writer: still, features: ["add", "remove"] }, "locality")[0]!, /^document 0: removing \/0: \/1 does not read as before$/);
 });
 
+// A format with a comma between two entries, as a JSON object has: `[a=1,b=2]`. The first entry put in and the last one
+// taken out have no comma beside them, and so their splices take in the closing bracket; those a fault names do not.
+const commas = (narrow?: "add" | "remove"): Host => {
+  const entries = (text: string) => [...text.matchAll(/(\w+)=(\w*)/g)].map(m => ({ key: m[1]!, from: m.index, start: m.index + m[1]!.length + 1, end: m.index + m[0].length, value: m[2]! }));
+  const writer: Writer = { claims: () => true, open(bytes) {
+    const text = decode(bytes);
+    if (typeof text !== "string") return text;
+    const all = entries(text), close = text.indexOf("]"), find = (path: string) => all.find(e => `/${e.key}` === path) ?? no("edit-target-absent", `no ${path}`);
+    const splice = (start: number, end: number, out: string) => ({ ok: true, edit: { start, end, bytes: enc.encode(out) } } as const);
+    const alone = (start: number, out: string, verb: string) => verb === narrow ? splice(start, close, out) : splice(start, close + 1, `${out}]`);
+    return { ok: true, document: {
+      locate(path) { const t = wrong(path) ?? find(path); return "ok" in t ? t : { ok: true, start: t.start, end: t.end }; },
+      write(path, value) { const t = wrong(path, value) ?? find(path); return "ok" in t ? t : splice(t.start, t.end, value as string); },
+      add(path, value) { const entry = `${path.slice(1)}=${value}`, at = all.at(-1)?.end; return wrong(path, value) ?? (at === undefined ? alone(close, entry, "add") : splice(at, at, `,${entry}`)); },
+      remove(path) {
+        const t = wrong(path) ?? find(path);
+        if ("ok" in t) return t;
+        const i = all.indexOf(t);
+        return all.length === 1 ? alone(t.from, "", "remove") : i ? splice(all[i - 1]!.end, t.end, "") : splice(t.from, all[1]!.from, "");
+      },
+    } };
+  } };
+  return {
+    writer, features: ["add", "remove"], corpus: [enc.encode("[a=1,b=2]\n"), enc.encode("[a=1,b=2,c=3]")], edits: () => [{ path: "/a", value: "7" }],
+    read(bytes) {
+      const text = latin.decode(bytes), all = entries(text);
+      return /^(\xef\xbb\xbf)?\[(\w+=\w*(,\w+=\w*)*)?\]\r?\n?$/.test(text) ? { paths: all.map(e => `/${e.key}`), at: p => all.find(e => `/${e.key}` === p)?.value } : undefined;
+    },
+  };
+};
+
+test("an entry added or removed as if nothing else were, beside another, fails independent unless the two overlap", () => {
+  passes(commas());
+  assert.deepEqual(failures(commas("add"), "independent").filter(f => f.startsWith("document 0: ")), ["document 0: adding /b and /a back: the document no longer reads"]);
+  assert.deepEqual(failures(commas("remove"), "independent").filter(f => f.startsWith("document 0: ")), ["document 0: adding /b back and removing /a: the document no longer reads"]);
+  for (const narrow of ["add", "remove"] as const) for (const law of ["read-back", "locality"] as const) assert.deepEqual(failures(commas(narrow), law), []);
+});
+
 test("a long document is tried at a hundred paths, its first and its last among them", () => {
   const asked = new Set<string>(), { open, claims } = listWriter();
   const writer: Writer = { claims, open(bytes) {

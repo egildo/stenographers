@@ -1,7 +1,7 @@
 // The laws, checked against a member's host: plain data in, findings out (spec.md, "The laws"). `run` turns them
 // into node:test tests; this file has no test runner of its own, so the suite can check itself.
 
-import { FEATURES, below, parent, type EditData, type Feature, type Splice, type Writer, type WriterDocument } from "./index.ts";
+import { FEATURES, below, parent, type EditData, type Feature, type Splice, type Writer, type WriteResult, type WriterDocument } from "./index.ts";
 
 export type Law = "shape" | "deterministic" | "identity" | "read-back" | "locality" | "independent" | "refusal";
 export const LAWS: readonly Law[] = ["shape", "deterministic", "identity", "read-back", "locality", "independent", "refusal"];
@@ -162,6 +162,8 @@ export function check(host: Host): Finding[] {
     }
     // and per entry, removed and then added back. A removal may take what is attached to its entry, a comment say, so
     // `rest` is not asked of it; an adding is compared with the document as first opened, where no position has moved.
+    // `cuts` keeps those right alone, with the value of each that is right added back too.
+    const cuts: (Written & { r: WriteResult; cut: Uint8Array; left: WriterDocument })[] = [];
     if (doc.remove) for (const path of spread(new Set(view.paths.flatMap(p => [p, parent(p) ?? ""]).filter(p => p !== "")))) {
       const where = `${at}: removing ${path}`, back = `${at}: adding ${path} back`;
       guard("read-back", where, () => {
@@ -170,19 +172,19 @@ export function check(host: Host): Finding[] {
         tried.remove++;
         const o = w.open(new Uint8Array(cut));
         if (!o.ok) return fail("read-back", `${where}: the document no longer opens`);
-        holds(where, cut, [{ path }], { kept: new Map(), moved: p => doc.shifted?.(p, o.document) ?? false });
-        const value = view.at(path);
+        const value = view.at(path), entry: typeof cuts[number] = { path, r, cut, left: o.document };
+        if (holds(where, cut, [{ path }], { kept: new Map(), moved: p => doc.shifted?.(p, o.document) ?? false })) cuts.push(entry);
         if (value === undefined || !o.document.add) return;
         tried.add++;
         const a = coded(back, o.document.add(path, value));
         if (!a.ok) return fail("read-back", `${back} was refused as ${a.code}`);
         const now = applied(back, cut, a.edit);
-        if (now) holds(back, now, [{ path, value }], { kept: rest(cut) });
+        if (now && holds(back, now, [{ path, value }], { kept: rest(cut) })) entry.value = value;
       });
     }
 
-    // independent: splices for unrelated paths do not overlap. In order, two do when the later starts before the
-    // earlier ends, or where it starts.
+    // independent: the splices of writes for unrelated paths do not overlap. In order, two do when the later starts
+    // before the earlier ends, or where it starts.
     let apart = true;
     splices.sort((a, b) => a.edit.start - b.edit.start || a.edit.end - b.edit.end).forEach((x, i) => {
       for (let j = i + 1, y; (y = splices[j]) && (y.edit.start < x.edit.end || y.edit.start === x.edit.start); j++) {
@@ -200,6 +202,25 @@ export function check(host: Host): Finding[] {
       left = left.filter(x => !joined.includes(x));
       if (joined.length > 1) holds(`${at}: ${joined.length} edits together`, apply(bytes, joined.map(x => x.edit)), joined, { laws: ["independent", "independent"] });
     }
+
+    // And entries are removed and added back two by two, the nearest first: a caller sees two that overlap, and any others
+    // are right together. One whose place in a list the other's removal moves is not added back: only the member can say
+    // what its path names by then.
+    const both = (where: string, from: Uint8Array, a: WriteResult, b: WriteResult, written: readonly Written[], kept = new Map<string, number>()) => {
+      if (!a.ok || !b.ok || (a.edit.start < b.edit.end && b.edit.start < a.edit.end)) return;
+      const now = apply(from, [a.edit, b.edit]), o = w.open(new Uint8Array(now));
+      if (o.ok) holds(where, now, written, { laws: ["independent", "independent"], kept, moved: p => doc.shifted?.(p, o.document) ?? false });
+      else fail("independent", `${where}: the document no longer opens`);
+    };
+    const pairs = cuts.flatMap((x, i) => cuts.slice(0, i).map((y, j) => ({ x, y, gap: i - j }))).filter(({ x, y }) => !related(x.path, y.path));
+    for (const { x, y } of pairs.sort((a, b) => a.gap - b.gap).slice(0, 100)) guard("independent", `${at}: ${x.path} and ${y.path}`, () => {
+      both(`${at}: removing ${x.path} and ${y.path}`, bytes, x.r, y.r, [{ path: x.path }, { path: y.path }]);
+      if (!x.left.add || x.value === undefined || doc.shifted?.(x.path, y.left) || doc.shifted?.(y.path, x.left)) return;
+      const r = x.left.remove!(y.path);
+      both(`${at}: adding ${x.path} back and removing ${y.path}`, x.cut, x.left.add(x.path, x.value), r, [x, { path: y.path }]);
+      const cut = r.ok ? apply(x.cut, [r.edit]) : x.cut, o = w.open(new Uint8Array(cut));
+      if (r.ok && o.ok && y.value !== undefined) both(`${at}: adding ${x.path} and ${y.path} back`, cut, o.document.add!(x.path, x.value), o.document.add!(y.path, y.value), [x, y], rest(cut));
+    });
 
     if (!bytesEqual(bytes, copy)) fail("deterministic", `${at}: the bytes handed to open were changed`);
   });
@@ -260,7 +281,7 @@ const spread = (paths: ReadonlySet<string>): string[] => {
 
 function apply(bytes: Uint8Array, splices: readonly Splice[]): Uint8Array {
   let out = bytes;
-  for (const s of [...splices].sort((a, b) => b.start - a.start)) {
+  for (const s of [...splices].sort((a, b) => b.start - a.start || b.end - a.end)) {
     const next = new Uint8Array(out.length - (s.end - s.start) + s.bytes.length);
     next.set(out.subarray(0, s.start)); next.set(s.bytes, s.start); next.set(out.subarray(s.end), s.start + s.bytes.length);
     out = next;

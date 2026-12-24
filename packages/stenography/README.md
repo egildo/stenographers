@@ -136,7 +136,7 @@ Four more members of a document are optional, and called *features*:
 
 - **A path** is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)): `/` before each step, `~1` for a `/` inside one and `~0` for a `~`. `""` is the whole document. What a step names is the member's to say.
 - **A value** is a string, a number, a bigint, a boolean, `null`, an array of values or a `Map` from strings to values. A plain object is none of these: it throws a `TypeError`, as a path that is not a string does.
-- **An edit is always against the bytes as opened.** Splices for unrelated paths never overlap, so a program can ask for several and apply them from the last to the first.
+- **An edit is always against the bytes as opened**, so a program can ask for several and apply them from the last to the first. Two writes of unrelated paths never overlap. An entry added or removed can overlap another edit, and then the two cannot stand together: refuse the second when `a.start < b.end && b.start < a.end`.
 
 **Open the result before you save it.** Each answer is proved alone. Two rows renamed to one name are each right, and wrong together, and only the program that joins them can tell.
 
@@ -165,10 +165,10 @@ A member has codes of its own only for situations that are none of these. `reaso
 | `identity` | writing the value a path already holds gives back the same bytes |
 | `read-back` | what was written is what is read |
 | `locality` | nothing else reads differently, and no comment is lost |
-| `independent` | edits of unrelated paths do not overlap, and are right together |
+| `independent` | writes of unrelated paths do not overlap, and are right together; an entry added or removed overlaps another edit or is right beside it |
 | `refusal` | what cannot be done is refused, with the shared codes |
 
-The suite adds its own trials to the host's. It saves a document again with a byte order mark, with CRLF and with no last line break, writes values no host thought of, and removes entries and puts them back.
+The suite adds its own trials to the host's. It saves a document again with a byte order mark, with CRLF and with no last line break, writes values no host thought of, and removes entries and puts them back, one by one and in pairs.
 
 It reads with the reader the host gives it, so it shows that a member agrees with itself. That the member agrees with the format is for its own tests to show, with a reader somebody else wrote.
 

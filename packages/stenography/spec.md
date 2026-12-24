@@ -12,6 +12,8 @@ A stenographer writes an edited value back over its old bytes, in the author's s
 - **Below**: a path is below another when it starts with all of the other's steps and has more.
 - **Value**: an `EditData`: a string, number, bigint, boolean or null; an array of values, with no holes; or a `Map` from strings to values. A plain object is not a value. What a value means is the member's.
 - **Splice**: `{ start, end, bytes }`: replace bytes `start` to `end` of the bytes as opened with `bytes`. Offsets count bytes. `0 <= start <= end <= length`.
+- **Overlap**: two splices overlap when each starts before the other ends. Two insertions, whose `start` is their `end`, do not at one offset.
+- **Together**: splices that do not overlap are applied from the last to the first, by `start` and then by `end`. Two insertions at one offset stand in the order the caller chooses.
 - **Refusal**: `{ ok: false, code, reason }`. `code` is a stable kebab-case word; `reason` is for people.
 - **Writer**: anything with the shape below.
 - **Stenographer**: a writer that passes the suite.
@@ -52,7 +54,9 @@ Each law is a *must*, and its name is the name of its test. A host (see The suit
    - A `write` splice lies inside the span `locate` gives for the edited path or for its parent.
    - After any splice is applied, every listed path that is not the edited one, below it or above it reads as before. For a removal, the paths that `shifted` says are positions are excepted.
    - What the host lists as read by no path, a comment say, is there after a write or an adding as many times as before. A removal may take what is attached to its entry. A value written whole replaces what stood inside it, comments and all, so a host lists what stands outside every value it edits.
-6. **`independent`**. Splices for two paths, neither below the other, do not overlap. Applied together, any number of them, each path reads as the value written, and every listed path unrelated to them all reads as before.
+6. **`independent`**.
+   - The splices of two writes, neither path at or below the other, do not overlap. Applied together, any number of them, each path reads as the value written, and every listed path unrelated to them all reads as before.
+   - The splices of an adding or a removal and of any other edit, neither path at or below the other, may overlap, and a caller then sees that they cannot stand together. Where they do not, they do together what each does alone.
 7. **`refusal`**. A value that is not `EditData`, or a path that is not a string, throws a `TypeError`. A malformed path, a path that names nothing, a value the format cannot hold and bytes `open` cannot read are refusals, with the codes above.
 
 A member proves one write, against the bytes as opened, and cannot see what else is staged. A name that two edits come to share, two rows renamed to one key say, is therefore the caller's, and whoever applies several edits opens the result before saving it.
@@ -79,8 +83,9 @@ The suite adds to what the host hands over:
 - **Documents.** From the smallest document that has edits it makes up to three more, as other tools would save it: with a byte order mark, with CRLF line ends, with no line break at the end. Every law runs on them as on the rest, `read` and `edits` are asked about their own bytes, and a finding names the document it is about.
 - **Values.** At each path that has an edit it writes `1n` and a lone surrogate. The member may refuse either; it must not throw, and what it answers must read back by the host's `equal`.
 - **Removals.** Where `remove` is declared, it removes the listed paths and their parents, and where `add` is too, adds back each value the host reads there. The member may refuse a removal, but not all of them, and not the adding of what was there.
+- **Pairs.** It takes the entries it removed two at a time, the nearest first, a hundred pairs of a document at most. It joins the two removals, one's adding back with the other's removal, and the two addings back. A pair that overlaps passes, and any other must read as `independent` says. Where one entry's removal moves the other's place in a list, only the removals are joined.
 
-In each of the last two it tries at most a hundred paths of a document, evenly from its first to its last.
+It tries values and removals at no more than a hundred paths of a document, evenly from its first to its last. It joins no write with an adding or a removal, and no two addings to one list: those a member tries in its own tests.
 
 A host reads with the member's own reader, so the suite shows a member agreeing with itself, not with the format. An outside reader of the format belongs in the member's own tests.
 
@@ -95,6 +100,7 @@ This specification's version is the package's. A *normative* change alters what 
 - 0.3.0: an edit may name `at`, the path its value reads back at, for a write that moves its own path (a heading renamed). Normative, and it only adds: a host that names none is read as before.
 - 0.4.0: normative, and it only adds.
   - `independent` applies unrelated edits together and reads the result. It compared the bytes of two splices in either order, which could not differ.
+  - `independent` holds of `add` and `remove`: their splices overlap those of another edit, or are right beside them. The suite joins them in pairs.
   - `read-back` and `locality` hold of `add` and `remove`, and of what no path reads, once a host lists it (`rest`).
   - The suite makes documents and values of its own.
   - An array with a hole is not a value.
