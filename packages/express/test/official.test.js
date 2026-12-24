@@ -1,8 +1,8 @@
 // buildingSMART's own schemas, read where they lie and copied nowhere (their header keeps the copyright; this package
 // ships no schema), checked against real IFC files read with the sibling @stenographers/step: every instance writes
 // as many attributes as the schema's physical order counts for its class, and every `*` stands at a place a subtype
-// redeclares as derived. A file whose FILE_SCHEMA names no schema here (IFC4X3_ADD2, with no .exp beside it) is
-// skipped and counted, and so is a Git LFS pointer standing where a file was not fetched.
+// redeclares as derived. A file whose FILE_SCHEMA names no schema here is skipped and counted, and so is a Git LFS
+// pointer standing where a file was not fetched.
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
