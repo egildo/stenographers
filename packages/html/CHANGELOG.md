@@ -15,6 +15,7 @@
 - **`writeRun` matches blocks in one pass.** Among blocks with the same bytes, an entry after one moved back may take another of them than before.
 - **A data block is read back in its own tag, not the page.** A container's write costs a little more, for the comparison of what stands around it.
 - **`outline`'s runs carry their element**, `node`.
+- **parse5 8.1.1**, which mends its published denial of service (GHSA-wp8c-jm64-5g84).
 
 ## 0.2.0 — 2026-11-08
 
