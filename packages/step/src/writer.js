@@ -147,7 +147,11 @@ function parse(bytes) {
   const byNumber = new Map();
   for (;;) {
     i = skip(i);
-    if (text.startsWith('ENDSEC', i)) break;
+    const close = past(WORD, i);
+    if (text.slice(i, close) === 'ENDSEC') {
+      if (text[skip(close)] !== ';') fail('a DATA; section left open', i);
+      break;
+    }
     const from = i;
     if (!(i = past(REFERENCE, from))) fail('no instance', from);
     const number = numbered(from, i);

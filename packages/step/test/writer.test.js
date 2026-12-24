@@ -388,3 +388,13 @@ test('an integer past what a real holds is refused', () => {
   assert.ok(document.write('/#1/0', 2n ** 1000n).ok);
 });
 
+test('a section is closed by ENDSEC and its semicolon, whole', () => {
+  const open = (s) => stepWriter().open(encoder.encode(s));
+  for (const end of ['ENDSEC;', 'ENDSEC /* note */ ;', '/* ENDSEC */ENDSEC\n;']) assert.ok(open(`DATA;#1=X('ENDSEC;');${end}`).ok, end);
+  for (const end of ['ENDSECTION;', 'ENDSEC-;', 'ENDSEC /* note', 'ENDSEC #2=X(1);', ...Array.from('ENDSEC;', (_, i) => 'ENDSEC;'.slice(0, i))]) {
+    assert.equal(open(`DATA;#1=X('ENDSEC;');${end}`).code, 'open-unreadable', end);
+    assert.throws(() => instances(encoder.encode(`DATA;#1=X(1);${end}`)), SyntaxError, end);
+  }
+  assert.equal(edited(encoder.encode('DATA;#1=X(1);ENDSEC /* note */ ;'), ['add', '/#2', new Map([['Y', []]])]), 'DATA;#1=X(1);#2=Y();\nENDSEC /* note */ ;');
+  assert.equal(open('DATA;#1=X(1);ENDSEC /* a */ ;DATA;ENDSEC;').code, 'open-unreadable');
+});
