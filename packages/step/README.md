@@ -123,7 +123,7 @@ console.log(new TextDecoder().decode(edit.bytes));
 #20=IFCPROPERTYSINGLEVALUE('Glazed',$,IFCBOOLEAN(.T.),$);
 ```
 
-A new instance goes where IfcOpenShell would write it, before the first with a higher number, and otherwise at the end of the section. To add several, apply them in number order. `remove('/#20')` takes the instance and, if it has a line of its own, the line.
+A new instance goes where IfcOpenShell would write it, before the first with a higher number, and otherwise at the end of the section. Several can be asked of one file as opened, since the spans of different instances never overlap. Where two go to the same place, put the lower number first. `remove('/#20')` takes the instance and, if it has a line of its own, the line.
 
 **The writer checks no reference.** It cannot see the other edits that wait beside this one, so a reference to an instance that is not there, and an instance that nothing names any more, are the program's to avoid.
 
