@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-24
 
 - **Breaking: an element's `scope` is no longer a `Map`.** It answers `scope.get(prefix)` and nothing else. A small file that declared many prefixes could exhaust the memory.
 - **Breaking: more than 256 elements that declare a namespace, each inside the other, are refused.** `root` throws and `open` answers `open-unreadable`.

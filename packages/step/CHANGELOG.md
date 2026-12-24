@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-24
 
 - **Breaking: an instance's `attributes` are read when first asked for**, by a getter. A spread, `JSON.stringify` and `structuredClone` leave them out.
 - **Breaking: a value nested more than 500 deep is refused**, at `open` and by `instances`. One some thousands deep overflowed the stack.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-24
 
 - **Breaking: an element is a container only when its blocks lie in it, in order, as the parser reads them.** Any other, such as a table whose `<tbody>` is not written, is a block of its parent, and a path inside it loses its step. Such a page made `open` or `write` throw, or was written back wrong.
 - **Breaking: a `<template>`, a `<style>` and a `<script>` that holds no data have no path**, nor has a body with content after its `</body>`.

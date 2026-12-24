@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-24
 
 - **First version.** A path goes down the sheet by selector, at-rule and property, as they are written: `/@media print/h1/color`. A declaration's value is its text, a rule's a `Map`, a statement's (`@import url(x)`) `null` and the whole sheet's, at `""`, its text.
 - **`add`, `remove` and `amend`**, and no `shifted`, since no step is a position.

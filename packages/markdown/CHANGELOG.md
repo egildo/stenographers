@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 — unreleased
+## 0.5.0 — 2026-12-24
 
 - **Breaking: `write` reads its result back**, and answers `edit-read-back` where the file would not say what was given: another section changed, the frontmatter came or went, or a block reads otherwise.
 - **Breaking: no path comes to name another section.** Renaming `# A` to `B` where a `# B` follows is `edit-read-back`. A section may still be deleted when a namesake then takes its path.
@@ -29,7 +29,7 @@
 - **A lone surrogate is `edit-unrepresentable`.** It was written as U+FFFD.
 - **`parseMarkdown(text, markdown, defs)`** reads a piece of a file with the file's definitions.
 - **Reading and opening need no DOM.** Writing still does.
-- **Large files are written faster.**
+- **Long lists, and files with many definitions, are written faster.** Another write takes a little longer, for reading back.
 
 ## 0.4.0 — 2026-10-31
 

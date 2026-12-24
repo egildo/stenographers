@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 — unreleased
+## 0.5.0 — 2026-12-24
 
 - **Breaking: a lone surrogate is `edit-unrepresentable`** in a cell, a row or a key. It was written as U+FFFD.
 - **Breaking: an array with a hole throws a `TypeError`**, as a plain object does. It was refused.

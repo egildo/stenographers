@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — unreleased
+## 0.2.0 — 2026-12-24
 
 - **Breaking: an array with a hole throws a `TypeError`.** It was refused.
 - **Breaking: Node 22 or later.**

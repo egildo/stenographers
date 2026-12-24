@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-24
 
 - **First version.** A path is a JSON Pointer, and a value a scalar, an array or a `Map`. An integer past the safe range is a bigint. It has all four features and no dependency.
 - **Comments and trailing commas are read**, as in a `tsconfig.json`. Neither is written, but a list that ends in a comma goes on ending in one.

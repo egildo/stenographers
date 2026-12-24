@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-24
 
 - **Breaking: `zipWriter` is gone.** A zip repeats every entry's size, checksum and place at its end, so any two edits of one overlap. `archive`, `content` and `pack` stay in `./writer`.
 - **Breaking: Node 22 or later.**
