@@ -108,7 +108,7 @@ The other packages of [the family](https://codeberg.org/egildo/stenographers) an
 
 ## What it does not do
 
-It writes no archive comment, Unix permissions or extra fields of its own, and drops the comment of `from`. It holds the whole zip in memory. It does not notice bytes left over after an entry's deflated data ends, since the platform does not report them.
+It writes no archive comment, Unix permissions or extra fields of its own, and drops the comment of `from`. It holds the whole zip in memory, and a copy of the bytes it was given, so a program may use its buffers again as soon as `pack` returns its promise. It does not notice bytes left over after an entry's deflated data ends, since the platform does not report them.
 
 ## Status
 

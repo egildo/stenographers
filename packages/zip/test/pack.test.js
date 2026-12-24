@@ -255,3 +255,14 @@ test('pack, fuzzed: 300 seeded random archives round-trip', async () => {
     assert.deepEqual(await pack(entries), z, `archive ${k}, again`);
   }
 });
+
+test('what is packed is what was given, whatever becomes of the buffers after', async () => {
+  const whole = Buffer.from('-' + 'abc'.repeat(500) + '-'), deflated = whole.subarray(1, -1), stored = Buffer.from(noise(64, seeded(7)));
+  const from = Buffer.from(await pack([{ name: 'kept', bytes: noise(300, seeded(8)) }, { name: 'old', bytes: bytes('old') }]));
+  const [kept] = archive(from).entries, entries = [kept, { name: 'stored', bytes: stored }, { name: 'a', bytes: deflated }, { name: 'b', bytes: Buffer.from(deflated) }];
+  const want = [['kept', Buffer.from(await content(from, kept))], ...given(entries.slice(1))];
+  const pending = pack(entries, { from });
+  for (const b of [whole, stored, entries[3].bytes, from]) b.fill(97);
+  assert.deepEqual(await readBack(await pending), want);
+});
+
