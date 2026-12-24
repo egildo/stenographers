@@ -347,3 +347,22 @@ test('a line added to a grid and removed again: five splices on one base each wa
   const removed = ofText(withLine, ['/#12/7', [ref(4)]], ['remove', '/#16'], ['remove', '/#15'], ['remove', '/#14'], ['remove', '/#13']);
   assert.equal(removed, grid);
 });
+
+test('an instance number past what a double holds exactly is refused, and never taken for its neighbour', () => {
+  const open = (s) => stepWriter().open(encoder.encode(s));
+  const max = Number.MAX_SAFE_INTEGER;
+  for (const s of ['DATA;#9007199254740993=X(1);ENDSEC;', 'DATA;#9007199254740992=X(1);ENDSEC;', 'DATA;#1=X((#9007199254740993));ENDSEC;', `DATA;#1${'0'.repeat(400)}=X(1);ENDSEC;`]) {
+    assert.equal(open(s).code, 'open-unreadable');
+    assert.throws(() => instances(encoder.encode(s)), SyntaxError);
+  }
+  const { document } = open(`DATA;#${max}=X(#00000000000000000001);ENDSEC;`);
+  assert.ok(document.locate(`/#${max}/0`).ok);
+  assert.equal(document.locate('/#9007199254740992/0').code, 'edit-target-absent');
+  for (const n of [9007199254740993n, 2n ** 53n, 2 ** 53]) {
+    assert.equal(document.write(`/#${max}/0`, ref(n)).code, 'edit-unrepresentable');
+    assert.equal(document.add('/#2', new Map([['X', [ref(n)]]])).code, 'edit-unrepresentable');
+  }
+  assert.ok(document.write(`/#${max}/0`, ref(BigInt(max))).ok);
+  assert.ok(!document.add('/#9007199254740993', new Map([['X', [1]]])).ok);
+});
+

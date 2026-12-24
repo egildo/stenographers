@@ -131,7 +131,7 @@ A new instance goes where IfcOpenShell would write it, before the first with a h
 
 Beside the shared codes it has `instance-complex`, for a path into an instance that has several keywords (`#1=(A(…)B(…));`). Such an instance can only be located and removed. A NaN, an infinity and a fraction over an integer are `edit-unrepresentable`.
 
-A file does not open when it has no `DATA` section or more than one, when one number names two instances, when values nest more than 500 deep, or when a string, a comment or the file itself is cut short.
+A file does not open when it has no `DATA` section or more than one, when one number names two instances or is past 9007199254740991, the last a JavaScript number holds exactly, when values nest more than 500 deep, or when a string, a comment or the file itself is cut short.
 
 ## What it does not do
 
