@@ -375,3 +375,16 @@ test('U+FEFF first in a string is a character of it, written as itself or escape
   assert.equal(edited(bytes, ['/#1/0', '\uFEFFOak']), "DATA;#1=X('\uFEFFOak');ENDSEC;");
 });
 
+test('an integer past what a real holds is refused', () => {
+  const { document } = stepWriter().open(encoder.encode('DATA;#1=X(1.,(1.,2.),IFCREAL(1.),1);ENDSEC;'));
+  for (const n of [10n ** 400n, -(10n ** 400n)]) {
+    for (const [path, value] of [['/#1/0', n], ['/#1/1', [1, n]], ['/#1/2', new Map([['IFCREAL', n]])]]) {
+      const r = document.write(path, value);
+      assert.equal(r.code, 'edit-unrepresentable');
+      assert.ok(r.reason);
+    }
+    assert.ok(document.write('/#1/3', n).ok);
+  }
+  assert.ok(document.write('/#1/0', 2n ** 1000n).ok);
+});
+

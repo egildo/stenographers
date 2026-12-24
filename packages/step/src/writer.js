@@ -250,7 +250,7 @@ const spell = (v, old) => {
     if (old?.kind !== 'integer') return real(v);
     return Number.isInteger(v) ? String(BigInt(v)) : refuse('edit-unrepresentable', `${v} has a fraction, and the old value is an integer`);
   }
-  if (typeof v === 'bigint') return old?.kind === 'real' ? real(Number(v)) : String(v);
+  if (typeof v === 'bigint') return old?.kind !== 'real' ? String(v) : real(Number(v)) ?? refuse('edit-unrepresentable', 'an integer past what a real holds');
   if (typeof v === 'string') {
     if (old?.kind !== 'enumeration') return string(v);
     return NAME.test(v) ? `.${v}.` : refuse('edit-unrepresentable', `${JSON.stringify(v)} is not an enumeration's name`);
