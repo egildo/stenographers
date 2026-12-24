@@ -101,13 +101,8 @@ const same = (a, b) => {
   const numbers = [a, b].every((x) => typeof x === 'number' || typeof x === 'bigint');
   return numbers ? a == b && Object.is(a, -0) === Object.is(b, -0) : a === b;
 };
-const names = new WeakMap(); // an object's entries by name, counted at the first step into it
 /** A value's entries at a step: one, none, or as many as hold the name. */
-const under = (n, step) => {
-  if (n.list) return INDEX.test(step) ? n.nodes.slice(Number(step), Number(step) + 1) : [];
-  if (n.nodes && !names.has(n)) names.set(n, Map.groupBy(n.nodes, (c) => c.name));
-  return names.get(n)?.get(step) ?? [];
-};
+const under = ({ list, nodes = [] }, step) => (list ? (INDEX.test(step) ? nodes.slice(Number(step), Number(step) + 1) : []) : nodes.filter((c) => c.name === step));
 const once = (f) => { let done = false, v; return () => (done ? v : (done = true, v = f())); };
 const opened = new WeakMap(); // a document's root value, for `shifted`
 
@@ -122,13 +117,7 @@ export function jsonWriter({ claims = (location) => /\.jsonc?$/i.test(location) 
       try { text = decoder.decode(bytes); } catch { return refuse('open-unreadable', 'the file is not UTF-8'); }
       try { doc = read(text); } catch (e) { return refuse('open-unreadable', e.message); }
       const { top, bare, ends, starts } = doc;
-      // Bytes are counted from the last place asked, so places asked in the file's order cost one pass over it.
-      let i0 = 0, b0 = 0;
-      const byte = (i) => {
-        b0 += Math.sign(i - i0) * encoder.encode(text.slice(Math.min(i, i0), Math.max(i, i0))).length;
-        i0 = i;
-        return b0;
-      };
+      const byte = (i) => encoder.encode(text.slice(0, i)).length;
       /** The values from the root down to a path, or the refusal. */
       const find = (s, path) => {
         if (s === undefined) return refuse('path-malformed', `${JSON.stringify(path)} is not a JSON Pointer`);
@@ -194,15 +183,10 @@ export function jsonWriter({ claims = (location) => /\.jsonc?$/i.test(location) 
       const firstColon = once(() => { const n = full().find((c) => !c.list); return (n && colonOf(n.nodes[0])) ?? `:${inline() ?? ' '}`; });
       const blank = () => inline() ?? (firstColon() === ':' ? '' : ' '); // after a comma on one line
       const colon = (n) => (isFull(n) && !n.list ? colonOf(n.nodes.at(-1)) : undefined) ?? firstColon();
-      const layouts = [new Map(), new Map()];
       /** How a new container under `up` is laid out: like the full one it replaces, else like the last of its kind beside it, the last of any, the one it joins, the document's first. */
       const layout = (old, up, list) => {
-        const known = isFull(old) ? undefined : layouts[Number(list)], near = up?.nodes ?? [];
-        if (known?.has(up)) return known.get(up);
-        const like = isFull(old) ? old : near.findLast((c) => isFull(c) && c.list === list) ?? near.findLast(isFull) ?? (isFull(up) ? up : full()[0]);
-        const style = { like, lines: like ? lined(like.nodes[0]) : breaks(text), colon: colon(up) };
-        known?.set(up, style);
-        return style;
+        const near = up?.nodes ?? [], like = isFull(old) ? old : near.findLast((c) => isFull(c) && c.list === list) ?? near.findLast(isFull) ?? (isFull(up) ? up : full()[0]);
+        return { like, lines: like ? lined(like.nodes[0]) : breaks(text), colon: colon(up) };
       };
       const between = (parts, inset, { like, lines }, list) => {
         const line = `${eol}${inset}${unit()}`, pad = like?.list === list ? gap(like.nodes[0]) : pads[Number(list)]();
