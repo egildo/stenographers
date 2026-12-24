@@ -129,7 +129,10 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
               if (typeof value !== 'string') return refuse('edit-unrepresentable', 'a cell holds a string');
               // The key cell is the row's address: changing it alone would move every other cell of the row (the locality law). The row is written instead.
               if (t.cell === t.row.cells[k] && value !== t.cell.value) return refuse('row-key-fixed', 'the key cell is the row\'s address; write the row to rename it');
-              return splice(t.cell.from, t.cell.to, value === t.cell.value ? text.slice(t.cell.from, t.cell.to) : format(value, wasQuoted(t.cell), delimiter));
+              const { from, to } = t.cell, out = value === t.cell.value ? text.slice(from, to) : format(value, wasQuoted(t.cell), delimiter);
+              // The empty cells that end the file each take in the delimiter before them: a row added at the end is then after what is written in the last.
+              const at = t.row.to === text.length && from > t.row.from && !text.slice(from).replaceAll(delimiter, '') ? from - 1 : from;
+              return splice(at, to, text.slice(at, from) + out);
             }
             if (!(value instanceof Map)) return refuse('edit-unrepresentable', 'a row is a Map from header to string');
             // A row given without its key cell keeps its key.
@@ -149,8 +152,11 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
             if (value.has(columns[k]) && value.get(columns[k]) !== s[0]) return refuse('edit-read-back', `the row's key cell ${JSON.stringify(value.get(columns[k]))} is not its path ${JSON.stringify(s[0])}`);
             const out = rowBytes(new Map([[columns[k], s[0]], ...value]));
             if (out.ok === false) return out;
-            const last = records.at(-1);
-            return last.end > last.to ? splice(text.length, text.length, out + eol) : splice(text.length, text.length, eol + out);
+            const [before, last] = [records.at(-2), records.at(-1)];
+            if (last.end > last.to) return splice(text.length, text.length, out + eol);
+            // Removed, a last row leaves the line ending of a blank one before it (`remove`), and this row would bring another: it takes in the last row, so the two overlap.
+            const from = before && before.from === before.to ? last.from : text.length;
+            return splice(from, text.length, text.slice(from) + eol + out);
           },
           // An operation applied inside a row a caller has staged: a cell set in its Map. A row's cells are its header's, so none is added or removed; a column outside the header has no cell.
           amend(staged, operation) {
@@ -171,6 +177,8 @@ export function csvWriter({ claims = (location) => /\.csv$/i.test(location), del
             if (!t.row || t.cell) return refuse('edit-unrepresentable', 'only a row is removed; a cell is emptied, a column stays');
             const { from, to, end } = t.row, before = records.at(-2);
             if (text[from - 1] === '\r' && text[end] === '\n') return refuse('edit-read-back', 'the carriage return before the row and the line feed after it would become one line ending');
+            // Rows removed one by one from between the two would do the same: the first takes in the next, so the two overlap.
+            if (text[from - 1] === '\r' && text.includes('\n', end)) { const next = records[records.indexOf(t.row) + 1]; return splice(from, next.end, text.slice(end, next.end)); }
             // The row's line ending goes with it. A last row with none takes the one before it, unless the row before is blank and that is all it has.
             return end > to || before.from === before.to ? splice(from, end, '') : splice(before.to, to, '');
           }

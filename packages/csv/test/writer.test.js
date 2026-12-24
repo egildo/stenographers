@@ -174,6 +174,25 @@ test('a row removed takes no blank row with it', () => {
   assert.equal(after(enc('Name\rx\n\ny\n'), (d) => d.remove('/x')).code, 'edit-read-back');
 });
 
+test('two edits at one place are right in either order, or overlap', () => {
+  const both = (text, ...edits) => {
+    const bytes = new TextEncoder().encode(text), { document } = csvWriter().open(bytes), [a, b] = edits.map(([verb, ...rest]) => document[verb](...rest).edit);
+    if (a.start < b.end && b.start < a.end) return 'overlap';
+    const [first, last] = [b, a].sort((x, y) => x.start - y.start || x.end - y.end);
+    return decoder.decode(new Uint8Array([...bytes.subarray(0, first.start), ...first.bytes, ...bytes.subarray(first.end, last.start), ...last.bytes, ...bytes.subarray(last.end)]));
+  };
+  for (const [text, a, b, out] of [
+    // An empty cell that ends the file, and a row added after it.
+    ['K,V\na,', ['write', '/a/V', '1'], ['add', '/b', new Map([['V', '2']])], 'K,V\na,1\nb,2'],
+    // The last row removed leaves the line ending of the blank row before it, which a row added would bring too.
+    ['K\n\na', ['remove', '/a'], ['add', '/b', new Map()], 'overlap'],
+    // A carriage return and a line feed that two rows kept apart.
+    ['K\ra\né\n\n', ['remove', '/a'], ['remove', '/é'], 'overlap'],
+    ['K\na', ['remove', '/a'], ['add', '/b', new Map()], 'K\nb'],
+    ['K\ra\rb\r', ['remove', '/a'], ['remove', '/b'], 'K\r']
+  ]) for (const pair of [[a, b], [b, a]]) assert.equal(both(text, ...pair), out, `${JSON.stringify(text)}: ${pair.map((e) => e.slice(0, 2).join(' ')).join(' and ')}`);
+});
+
 test('a lone surrogate is refused in a cell, a row, a key and a new row', () => {
   const edit = (f) => after(bytesOf('bare.csv'), f).code, half = '😀'.slice(0, 1);
   assert.equal(edit((d) => d.write('/a/Value', half)), 'edit-unrepresentable');

@@ -60,9 +60,10 @@ run(host(',', undefined, [
   ...['bare.csv', 'excel.csv', 'floors-types.csv', 'small.csv'].map(file),
   text('Name,"Layers\n(mm)"\r\na,1\r\nb,2\r\n'), // the header's own line break is not its line ending
   text('Name,Value\ra,1\rb,2\r'),
-  text('Name,Value\na,1\na,2\n\nb\nc,3\nd,4,5\ne,6\n') // a key twice, a blank line, a short row and a long one
+  text('Name,Value\na,1\na,2\n\nb\nc,3\nd,4,5\ne,6\n'), // a key twice, a blank line, a short row and a long one
+  text('Name,Value,Note\na,,') // empty cells side by side, at the end of the file
 ]), 'csv');
-run(host(',', undefined, [text('Name\nx'), text('Name\n\nx'), text('Name\nx\n\n"y"\n')]), 'csv, one column');
+run(host(',', undefined, [text('Name\nx'), text('Name\n\nx'), text('Name\nx\n\n"y"\n'), text('Name\rx\ny\n\n')]), 'csv, one column');
 run(host(';', undefined, [file('semicolon.csv')]), 'csv, semicolon');
 run(host('\t', undefined, [text('Name\tLayers, mm\tNote\na\t1,5\t"two\tthree"\nb\t2\t\n')]), 'csv, tab');
 run(host(';', 'data', [file('letture.csv')]), 'csv, keyed by data');
