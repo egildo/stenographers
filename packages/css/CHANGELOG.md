@@ -10,8 +10,8 @@
 - **PostCSS reads, and nothing it prints is written**: its printer escapes `<style>` in a comment, so every byte of an
   edit is the caller's or the sheet's own.
 - **What CSS cannot hold is refused** as `edit-unrepresentable`: an open quote, comment or bracket, a line break in a
-  quoted string, an empty value but for a custom property. PostCSS takes some of these, and a browser then loses the
-  next declaration.
+  quoted string, an empty step, an empty value but for a custom property. PostCSS takes some of these, and a browser
+  then loses the next declaration.
 - **Every edit is read back, the whole sheet with it**: `red; top: 0` is `edit-read-back`.
 - **A step found twice under one parent** is refused as `edit-target-repeated`, and so is everything below it.
 - **A comment goes with what it belongs to**: a removal takes those alone on the lines directly above and the one

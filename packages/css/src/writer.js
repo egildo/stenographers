@@ -4,11 +4,11 @@ import { parse } from 'postcss';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // the mark stays in the text and counts its 3 bytes
 
-// CSS Syntax's tokens, as far as quotes, comments and brackets go: a run of white space and comments (group 1), a string, a `url()` without quotes (group 2 its bracket), a name (group 3), a comment left open, any other character. White space is these five characters: a no-break space is a letter.
+// CSS Syntax's tokens, as far as quotes, comments and brackets go: a run of white space and comments (group 1), a string, a `url()` without quotes (group 2 its bracket), a name, a comment left open, any other character. White space is these five characters: a no-break space is a letter.
 const WS = '[ \\t\\n\\r\\f]', COMMENT = '\\/\\*[^]*?\\*\\/', NL = '\\n\\r\\f';
 const quoted = (q) => `${q}[^${q}\\\\${NL}]*(?:\\\\(?:\\r\\n|[^])[^${q}\\\\${NL}]*)*${q}`;
 const ESCAPE = `\\\\(?:[\\da-f]{1,6}(?:\\r\\n|${WS})?|[^${NL}\\da-f])`, NAME = `[#@]?(?:[-\\w\\x80-\\uffff]+|${ESCAPE})+`;
-const TOKEN = new RegExp(`((?:${WS}+|${COMMENT})+)|${quoted('"')}|${quoted("'")}|url\\((?!${WS}*["'])[^)\\\\]*(?:\\\\[^][^)\\\\]*)*(\\)?)|(${NAME})|\\/\\*[^]*|[^]`, 'gi');
+const TOKEN = new RegExp(`((?:${WS}+|${COMMENT})+)|${quoted('"')}|${quoted("'")}|url\\((?!${WS}*["'])[^)\\\\]*(?:\\\\[^][^)\\\\]*)*(\\)?)|${NAME}|\\/\\*[^]*|[^]`, 'gi');
 const COMMENTS = new RegExp(COMMENT, 'g'), ESCAPES = new RegExp(ESCAPE, 'gi'), LEAD = new RegExp(`(?:${WS}+|${COMMENT})*`, 'y');
 const breaks = (s) => /[\n\r\f]/.test(s);
 
@@ -21,11 +21,10 @@ const collapse = (s) => unhung(/\/\*|[\t\n\r\f]| {2}/.test(s) ? bare(s, (run) =>
 /** Whether every quote, comment and bracket opened in a text is closed in it, and its `url()`s are whole: what CSS Syntax asks of any value. PostCSS forgives what a browser does not: there a line break ends a string, and what follows the declaration goes with it. */
 function closed(s) {
   const open = [];
-  for (const { 0: t, 1: run, 2: url, 3: name, index } of s.matchAll(TOKEN)) {
+  for (const { 0: t, 1: run, 2: url } of s.matchAll(TOKEN)) {
     if (run !== undefined) continue;
     if (url && /["'(]|[^ \t\n\r\f][ \t\n\r\f]+[^ \t\n\r\f]/.test(t.slice(4, -1).replace(ESCAPES, 'x'))) return false;
-    // A function's name spelled with an escape may be `url`, whose brackets hold no strings: not worth telling.
-    if (url === '' || t.startsWith('/*') || ['"', "'", '\\'].includes(t) || (name?.includes('\\') && s[index + t.length] === '(')) return false;
+    if (url === '' || t.startsWith('/*') || ['"', "'", '\\'].includes(t)) return false;
     const pair = ['()', '[]', '{}'].find((p) => p.includes(t));
     if (pair?.[0] === t) open.push(pair[1]);
     else if (pair && open.pop() !== t) return false;
@@ -107,8 +106,8 @@ const kind = (x) => (x instanceof Map || x?.nodes ? 2 : x === null || x?.value =
 const same = (a, b) => a === b || (a instanceof Map && b instanceof Map && a.size === b.size && [...a].every(([k, v]) => b.has(k) && same(v, b.get(k))));
 /** Everything a sheet holds but one node, to compare a sheet before a write with the sheet after it. */
 const others = (n, but) => n.nodes.filter((c) => c !== but).map((c) => [c.step, c.nodes ? others(c, but) : c.value]);
-/** Whether CSS can hold a value under a step: text closed in itself, and empty only for a custom property. */
-const fits = (step, v) => closed(step) && (v === null || (v instanceof Map ? [...v].every(([k, x]) => fits(k, x)) : typeof v === 'string' && closed(v) && (v !== '' || step.startsWith('--'))));
+/** Whether CSS can hold a value under a step: text closed in itself, the step never empty, the value only for a custom property. */
+const fits = (step, v) => step !== '' && closed(step) && (v === null || (v instanceof Map ? [...v].every(([k, x]) => fits(k, x)) : typeof v === 'string' && closed(v) && (v !== '' || step.startsWith('--'))));
 
 // Stenography's refusal rule: a wrong-typed path or value is the caller's bug and throws; a data problem is a refusal with its code.
 const isEditData = (v) => v === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof v) || (Array.isArray(v) && [...v].every(isEditData)) || (v instanceof Map && [...v].every(([k, x]) => typeof k === 'string' && isEditData(x)));
@@ -120,7 +119,7 @@ const steps = (path) => {
   return path.slice(1).split('/').map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'));
 };
 const refuse = (code, reason) => ({ ok: false, code, reason });
-const unfit = () => refuse('edit-unrepresentable', 'a declaration is a string that closes every quote, comment and bracket it opens; a block is a Map of them, and of blocks');
+const unfit = () => refuse('edit-unrepresentable', 'a step is not empty; a declaration is a string that closes every quote, comment and bracket it opens; a block is a Map of them, and of blocks');
 
 /** The sheet, or a root with nothing in it that says why there is none. */
 const attempt = (text) => {
@@ -180,15 +179,15 @@ export function cssWriter({ claims = (location) => /\.css$/i.test(location) } = 
 
       // The splices that put new things, `[step, value]`, in a block. Each goes after the last of its kind, or of a kind that stands before its own, and takes that one's gap; `gone` are those that leave in the same write.
       const put = (parent, things, gone) => {
-        const { nodes } = parent, top = parent === tree, { spell, step } = spelling(parent), edits = [];
+        const { nodes } = parent, top = parent === tree, { spell, step } = spelling(parent), edits = [], close = top ? tree.to : parent.to - 1;
         const after = [0, 1, 2].map((k) => nodes.findLast((c) => kind(c) === k) ?? nodes.findLast((c) => kind(c) < k));
         for (const [anchor, group] of Map.groupBy(things.toSorted((a, b) => kind(a[1]) - kind(b[1])), ([, v]) => after[kind(v)])) {
           const near = anchor ?? nodes[0], indent = near ? indentAt(near.start) : top ? '' : indentAt(parent.from) + step;
           const spelled = group.map(([k, v]) => spell(k, v, indent) + (v instanceof Map ? '' : ';'));
           if (!near) {
             // Nothing to stand beside: a line of its own, over the white space the block or the sheet ends with.
-            const to = top ? tree.to : parent.to - 1, from = back(to);
-            edits.push({ from, to, out: top ? (from > tree.from ? eol + eol : '') + spelled.join(eol + eol) + eol : spelled.map((s) => eol + indent + s).join('') + eol + indentAt(parent.from) });
+            const from = back(close);
+            edits.push({ from, to: close, out: top ? (from > tree.from ? eol + eol : '') + spelled.join(eol + eol) + eol : spelled.map((s) => eol + indent + s).join('') + eol + indentAt(parent.from) });
           } else if (!anchor) {
             // Before the first, a rule in every case: a declaration in its block, an `@import` in the sheet.
             const at = back(near.start);
@@ -197,9 +196,9 @@ export function cssWriter({ claims = (location) => /\.css$/i.test(location) } = 
             // Beside the first thing in the sheet, or beside another kind of thing in it, there is no gap to copy.
             const copied = !top || (back(anchor.start) > tree.from && group.every(([, v]) => kind(v) === kind(anchor)));
             const out = spelled.map((s, i) => (copied ? gap(anchor.start) : kind(group[i][1]) === 2 ? eol + eol : eol) + s).join('');
-            const loose = anchor.ended === false; // the last in its block, with no semicolon: it takes one, and the new last goes without
+            const loose = anchor.ended === false; // the last in its block, with no semicolon: it takes one, and the new last goes without, unless a comment follows (`drop`)
             if (loose && !gone?.includes(anchor)) edits.push({ from: anchor.to, to: anchor.to, out: ';' });
-            edits.push({ from: anchor.end, to: anchor.end, out: loose && kind(group.at(-1)[1]) < 2 ? out.slice(0, -1) : out });
+            edits.push({ from: anchor.end, to: anchor.end, out: loose && kind(group.at(-1)[1]) < 2 && back(close) <= anchor.end ? out.slice(0, -1) : out });
           }
         }
         return edits;

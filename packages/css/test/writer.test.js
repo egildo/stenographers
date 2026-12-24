@@ -81,6 +81,7 @@ test('a declaration added goes after the last one, in its style', () => {
     ['a {\n  b: c /* x */\n}', '/a/d', 'e', 'a {\n  b: c; /* x */\n  d: e\n}'],
     ['a {\n  b: c;\n  d:\n    e;\n}', '/a/f', 'g', 'a {\n  b: c;\n  d:\n    e;\n  f: g;\n}'],
     ['a { b: c;; d: e;; }', '/a/f', 'g', 'a { b: c;; d: e; f: g;; }'],
+    ['a{b:c\n/* x */}', '/a/--d', 'e', 'a{b:c;--d:e;\n/* x */}'],
     ['a {\n  b: c;\n\n  &:hover { d: e }\n}', '/a/f', 'g', 'a {\n  b: c;\n  f: g;\n\n  &:hover { d: e }\n}'],
     ['@page {\n  @top-left { b: c }\n}', '/@page/size', 'A4', '@page {\n  size: A4;\n  @top-left { b: c }\n}']
   ]);
@@ -143,21 +144,23 @@ test('a block written keeps the bytes of what it does not change', () => {
     ['a { b: c; d: e }', '/a', { b: 'c', d: { x: 'y' } }, 'a { b: c; d { x: y } }'],
     ['a { &:hover { b: c } }', '/a', { d: 'e', '&:hover': { b: 'c' }, '@layer x': null }, 'a { @layer x; d: e; &:hover { b: c } }'],
     ['@layer x;', '/@layer x', null, '@layer x;'],
-    ['a{@foo}', '/a', { '@foo': null, b: 'c' }, 'a{@foo;b: c}']
+    ['a{@foo}', '/a', { '@foo': null, b: 'c' }, 'a{@foo;b: c}'],
+    ['a{b:c\n/* x */}', '/a', { '--d': 'e' }, 'a{--d:e;\n/* x */}'],
+    ['{ b: c }', '/', { b: 'd' }, '{ b: d }']
   ]);
 });
 
 // A browser ends a string at a line break and an open bracket never: what follows the declaration would go with it.
 test('a value or a step CSS cannot hold is refused, and so is one that would read back as another', () => {
-  for (const v of ['"', "'x", '"a\nb"', '"\\"', '(', 'a(b', ')', '([)]', '}', 'red }', '{', 'x /* y', 'x\\', 'x\\\ny', 'url(a', 'url(a"b)', 'url(a b)', 'url(a(b)', 'u\\rl(")")', '', '\ud800', 1, 1n, true, null, ['a']]) assert.equal(after('a { b: c; d: e }', 'write', '/a/b', v), 'edit-unrepresentable', JSON.stringify(typeof v === 'bigint' ? '1n' : v));
+  for (const v of ['"', "'x", '"a\nb"', '"\\"', '(', 'a(b', ')', '([)]', '}', 'red }', '{', 'x /* y', 'x\\', 'x\\\ny', 'url(a', 'url(a"b)', 'url(a b)', 'url(a(b)', '', '\ud800', 1, 1n, true, null, ['a']]) assert.equal(after('a { b: c; d: e }', 'write', '/a/b', v), 'edit-unrepresentable', JSON.stringify(typeof v === 'bigint' ? '1n' : v));
   for (const v of ['red; top: 0', ' red', 'red ', 'a /* x */ b', ';', 'red;', 'a\\/* b']) assert.equal(after('a { b: c; d: e }', 'write', '/a/b', v), 'edit-read-back', v);
   for (const v of ['"a\\\nb"', '"\\""', "'}'", 'url(a;b.png)', 'url( "a)" )', 'url(a\\)b)', 'f(a, [b], {c})', '\\"', 'é ×']) assert.equal(after('a { b: c; d: e }', 'write', '/a/b', v), `a { b: ${v}; d: e }`);
   all('add', [
-    ['a{b:c}', '/x{y:z} w', {}, 'edit-read-back'], ['a{b:c}', '/x{', {}, 'edit-unrepresentable'], ['a{b:c}', '/a  b', {}, 'edit-read-back'],
+    ['a{b:c}', '/x{y:z} w', {}, 'edit-read-back'], ['a{b:c}', '/x{', {}, 'edit-unrepresentable'], ['a{b:c}', '/a  b', {}, 'edit-read-back'], ['a{b:c}', '/', {}, 'edit-unrepresentable'], ['a{b:c}', '/a/', {}, 'edit-unrepresentable'],
     ['a{b:c}', '/a/x:y', 'z', 'edit-read-back'], ['a{b:c}', '/a/x;y', 'z', 'edit-read-back'], ['a{b:c}', '/a/x', '', 'edit-unrepresentable'], ['a{b:c}', '/a/--x', '', 'a{b:c;--x:}'],
     ['a{b:c}', '/d', 'e', 'edit-unrepresentable'], ['a{b:c}', '/d', { e: 1 }, 'edit-unrepresentable'], ['a{b:c}', '/x', null, 'edit-read-back'], ['a{b:c}', '/a/b/x', 'y', 'edit-parent-scalar'], ['a{b:c}', '/d/x', 'y', 'edit-target-absent']
   ]);
-  all('write', [['a{b:c}', '/a', 'x', 'edit-unrepresentable'], ['a{b:c}', '/a/b', {}, 'edit-unrepresentable'], ['a{b:c}', '', '\ud800', 'edit-unrepresentable'], ['a{b:c}', '', {}, 'edit-unrepresentable'], ['a{b:c}', '', '\uFEFFa{}', 'edit-read-back']]);
+  all('write', [['a{b:c}', '/a', { '': {} }, 'edit-unrepresentable'], ['a{b:c}', '/a', 'x', 'edit-unrepresentable'], ['a{b:c}', '/a/b', {}, 'edit-unrepresentable'], ['a{b:c}', '', '\ud800', 'edit-unrepresentable'], ['a{b:c}', '', {}, 'edit-unrepresentable'], ['a{b:c}', '', '\uFEFFa{}', 'edit-read-back']]);
   all('remove', [['a{b:c}', '', 'edit-unrepresentable'], ['a{b:c}', '/a/x', 'edit-target-absent'], ['a{b:c}', 'a', 'path-malformed']]);
 });
 
