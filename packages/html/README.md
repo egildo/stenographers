@@ -92,7 +92,7 @@ An edit gives the content of a *container*: the body, whose path is `""`, or an 
 - neither it nor an element around it holds running text, as `<p>`, `<h1>` and `<span>` do;
 - its children lie in the file where the parser puts them. A table whose `<tbody>` is left out fails this, since the parser adds one.
 
-Its *blocks* are its child elements. What stands between them is the *gaps*: white space, comments, `<script>`, `<style>` and `<template>`. The writer keeps the gaps by itself.
+Its *blocks* are its child elements. What stands between them is the *gaps*: white space, comments, no-break spaces, `<script>`, `<style>` and `<template>`. The writer keeps the gaps by itself.
 
 The writer answers for `.html` and `.htm` files unless `claims` says otherwise.
 

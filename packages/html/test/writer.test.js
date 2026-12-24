@@ -231,3 +231,20 @@ test('a run of twenty thousand blocks turned round is written at once', () => {
   assert.equal(writeRun(text, run, olds.toReversed().map((was) => ['', was, true])).text, olds.toReversed().join(''));
   assert.ok(performance.now() - start < 5000);
 });
+
+test('a space that HTML does not collapse is no indent: it stands once, where it stood', () => {
+  const at = (text, value) => {
+    const bytes = new TextEncoder().encode(text), r = htmlWriter().open(bytes).document.write('/a', value);
+    const { start, end, bytes: out } = r.edit;
+    return decoder.decode(new Uint8Array([...bytes.subarray(0, start), ...out, ...bytes.subarray(end)]));
+  };
+  const two = ['<p>two</p>', '<p>two</p>', true], one = ['<p>one</p>', '<p>one</p>', true], fresh = ['<p>New</p>', null, false];
+  for (const s of ['\u00a0', '\u2003', '\u202f', '&nbsp;', '&#8195;', '<!-- c -->\u00a0']) {
+    const count = (t) => t.split(s).length - 1;
+    for (const text of [`<body><main id=a>${s}<p>two</p></main></body>`, `<body><main id=a>\r\n  <p>one</p>${s}\r\n  <p>two</p>\r\n</main></body>`]) {
+      const blocks = text.includes('one') ? [one, two] : [two];
+      assert.equal(at(text, blocks), text);
+      for (const value of [[fresh, ...blocks], [...blocks, fresh], blocks.toReversed(), blocks.slice(1), []]) assert.equal(count(at(text, value)), 1, `${JSON.stringify(text)} ${JSON.stringify(value)}`);
+    }
+  }
+});

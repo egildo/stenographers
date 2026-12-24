@@ -17,6 +17,9 @@ const isData = (el) => el.tagName === 'script' && /json$/i.test(attribute(el, 't
 // How deep a page may nest. parse5 writes a tree by recursion, which overflows the stack some thousands deep; Chromium stops nesting at 512.
 const DEEPEST = 1000;
 
+// A text without the white space that ends it: HTML's five characters. A no-break space is not one, and is no indent.
+const trimmed = (s) => { let i = s.length; while (i > 0 && ' \t\n\r\f'.includes(s[i - 1])) i--; return s.slice(0, i); };
+
 /** A container's step: its id, escaped as RFC 6901 escapes a step. */
 export const step = (id) => id.replace(/~/g, '~0').replace(/\//g, '~1');
 
@@ -87,15 +90,15 @@ export function writeRun(text, run, value) {
   // The gap before old block k; the last is the run's tail.
   const gap = (k) => text.slice(k ? olds[k - 1].to : run.from, olds[k]?.from ?? run.to);
   // The indent: the white space before the second block, or before the first where there is one alone. Two blocks side by side show that nothing goes between, which matters to one with no end tag: it would take a line break as its own.
-  const lead = gap(olds.length > 1 ? 1 : 0), indent = lead.slice(lead.trimEnd().length) || (olds.length > 1 ? '' : '\n');
+  const lead = gap(olds.length > 1 ? 1 : 0), indent = lead.slice(trimmed(lead).length) || (olds.length > 1 ? '' : '\n');
   const kept = [];
   let written = 0, out = '';
   // The gaps not yet written, up to the one before old block k. White space that ends one gives way to white space that begins the next, so a deleted block leaves no blank line behind.
   const gapsTo = (k) => {
     let held = '', space = '';
     for (; written <= k; written++) {
-      const g = gap(written), ink = g.trimEnd();
-      held += (/^\s/.test(g) ? '' : space) + ink;
+      const g = gap(written), ink = trimmed(g);
+      held += (/^[ \t\n\r\f]/.test(g) ? '' : space) + ink;
       space = g.slice(ink.length);
     }
     return held + space;

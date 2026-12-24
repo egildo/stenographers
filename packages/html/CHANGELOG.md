@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A no-break space between blocks stands once, where it stood**, and so does any other space HTML does not collapse. It was taken for indent and copied before each new block.
+
 ## 0.3.0 — 2026-12-24
 
 - **Breaking: an element is a container only when its blocks lie in it, in order, as the parser reads them.** Any other, such as a table whose `<tbody>` is not written, is a block of its parent, and a path inside it loses its step. Such a page made `open` or `write` throw, or was written back wrong.
