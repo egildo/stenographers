@@ -171,3 +171,24 @@ test('a lone surrogate is refused, in what is typed and in bytes that stand; an 
   assert.throws(() => document.write('', [['<p>a</p>', , false]]), TypeError);
   assert.throws(() => document.write('no path', {}), TypeError);
 });
+
+test('a heading written with another rank keeps every section but its own where it was, or is refused', () => {
+  const write = (md, path, value) => {
+    const r = markdownWriter().open(encode(md)).document.write(path, value);
+    if (!r.ok) return r.code;
+    const now = decode(encode(md).slice(0, r.edit.start)) + decode(r.edit.bytes) + decode(encode(md).slice(r.edit.end));
+    return [...outline(parseMarkdown(now), now).runs.keys()].slice(1);
+  };
+  const md = '# A\n\n## B\n\n## C\n\nText.\n';
+  // Promoted, B would take in C, which nobody edited.
+  assert.equal(write(md, '/A/B', [['<h1>B</h1>', '## B', false]]), 'edit-read-back');
+  assert.equal(write('# A\n\nB\n-\n\n## C\n', '/A/B', [['<h1>B</h1>', 'B\n-', false]]), 'edit-read-back');
+  // The same by a heading put in, and by one demoted under a new parent.
+  assert.equal(write(md, '/A/B', [['<h2>B</h2>', '## B', true], ['<h1>N</h1>', null, false]]), 'edit-read-back');
+  // Nothing follows that would move, or only what is its own.
+  assert.deepEqual(write(md, '/A/C', [['<h1>C</h1>', '## C', false], ['<p>Text.</p>', 'Text.', true]]), ['/A', '/A/B', '/C']);
+  assert.deepEqual(write(md, '/A/B', [['<h3>B</h3>', '## B', false]]), ['/A', '/A/B', '/A/C']);
+  assert.deepEqual(write('# A\n\n## B\n\n### b\n\n# C\n', '/A/B', [['<h1>B</h1>', '## B', false]]), ['/A', '/B', '/B/b', '/C']);
+  assert.deepEqual(write('# A\n\n## B\n\n# C\n', '/A', [['<h1>Z</h1>', '# A', false]]), ['/Z', '/Z/B', '/C']);
+  assert.deepEqual(write(md, '/A/B', []), ['/A', '/A/C']);
+});

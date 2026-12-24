@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking: a write that would move another section is `edit-read-back`**, as when `## B` made `# B` would take in the `## C` after it. The sections below the one written may still move with it.
+
 ## 0.5.0 — 2026-12-24
 
 - **Breaking: `write` reads its result back**, and answers `edit-read-back` where the file would not say what was given: another section changed, the frontmatter came or went, or a block reads otherwise.
